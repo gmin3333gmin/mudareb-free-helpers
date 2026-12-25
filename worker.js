@@ -26,9 +26,9 @@ function awake(h) {
 async function post(h, url, headers, body) {
   h.used++;
   let r;
-  try { r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(45000) }); }
+  try { r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(55000) }); }
   catch { throw new Error(h.name + ' did not answer'); }
-  if (r.ok) return r.json();
+  if (r.ok) try { return await r.json(); } catch { throw new Error(h.name + ' was too slow'); }
   const text = await r.text().catch(() => '');
   if (r.status === 429) {
     // a daily limit sleeps until tomorrow, a minute limit sleeps for as long as the service says
@@ -57,7 +57,7 @@ let lastModel = '';
 async function askOpenRouter(prompt) {
   const ids = E.OPENROUTER_MODEL ? [E.OPENROUTER_MODEL] : (await freeModels()).slice(0, 3);
   // only free models are ever named, so this cannot spend money
-  const j = await post(team.openrouter, OR + '/chat/completions', { authorization: 'Bearer ' + E.OPENROUTER_API_KEY }, { models: ids, messages: [{ role: 'user', content: prompt }], temperature: 1 });
+  const j = await post(team.openrouter, OR + '/chat/completions', { authorization: 'Bearer ' + E.OPENROUTER_API_KEY }, { models: ids, messages: [{ role: 'user', content: prompt }], temperature: 1, max_tokens: 3000, reasoning: { effort: 'low', exclude: true }, provider: { sort: 'throughput' } });
   lastModel = j.model || ids[0];
   return j.choices?.[0]?.message?.content || '';
 }
@@ -78,7 +78,7 @@ const ASK = { gemini: askGemini, openrouter: askOpenRouter, groq: askGroq };
 async function bestIdeas({ topic = '', avoid = '', count = 3 }) {
   const on = Object.keys(team).filter(k => awake(team[k])), notes = [];
   if (!on.length) return 'All helpers are asleep or have no key.\n' + status();
-  const make = `${RULES}\nTopic or type: ${cut(topic, 400) || 'any: exercise form, food fact, science fact, this vs that, funny gym moment'}\nAlready made, do not repeat: ${cut(avoid, 1500) || 'nothing'}\nWrite 6 different ideas. Reply with a JSON array only: [{"title":"max 10 words","hook":"first line, max 15 words","picture":"what we see, max 20 words","joke":"max 15 words","check":"the one claim a scientist must check"}]`;
+  const make = `${RULES}\nTopic or type: ${cut(topic, 400) || 'any: exercise form, food fact, science fact, this vs that, funny gym moment'}\nAlready made, do not repeat: ${cut(avoid, 1500) || 'nothing'}\nWrite ${on.length > 1 ? 5 : 6} different ideas, short, without long thinking. Reply with a JSON array only: [{"title":"max 10 words","hook":"first line, max 15 words","picture":"what we see, max 20 words","joke":"max 15 words","check":"the one claim a scientist must check"}]`;
   const made = await Promise.allSettled(on.map(k => ASK[k](make)));
   let ideas = [];
   made.forEach((r, i) => {
