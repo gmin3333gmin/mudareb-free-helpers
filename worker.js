@@ -15,6 +15,12 @@ const team = {
   groq: { name: 'Groq', key: () => E.GROQ_API_KEY, until: 0, why: '', used: 0, day: '' },
   mistral: { name: 'Mistral', key: () => E.MISTRAL_API_KEY, until: 0, why: '', used: 0, day: '' },
   cerebras: { name: 'Cerebras', key: () => E.CEREBRAS_API_KEY, until: 0, why: '', used: 0, day: '' },
+  // these five need no key: they are Cloudflare's own free models (10,000 neurons a day together, then they only stop)
+  gemma: { name: 'Gemma', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
+  glm: { name: 'GLM', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
+  gptoss: { name: 'GPT-OSS', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
+  llama: { name: 'Llama', key: () => E.AI, cap: 12, until: 0, why: '', used: 0, day: '' },
+  qwen: { name: 'Qwen', key: () => E.AI, cap: 5, until: 0, why: '', used: 0, day: '' },
 };
 const today = () => new Date().toISOString().slice(0, 10);
 const nextDay = () => Date.parse(today()) + 864e5;
@@ -22,7 +28,7 @@ const sleep = (h, until, why) => { h.until = until; h.why = why; };
 function awake(h) {
   if (h.day !== today()) { h.day = today(); h.used = 0; }
   if (!h.key()) return false;
-  if (h.used >= DAY_CAP && Date.now() >= h.until) sleep(h, nextDay(), 'daily limit');
+  if (h.used >= (h.cap || DAY_CAP) && Date.now() >= h.until) sleep(h, nextDay(), 'daily limit');
   return Date.now() >= h.until;
 }
 const BACK_CAP = +(E.BACK_CAP || 42);        // the hourly work stops here, so a few calls are left for Claude
@@ -70,6 +76,19 @@ const plain = (k, url, model) => async (prompt, o = {}) => {
   const j = await post(team[k], url + '/chat/completions', { authorization: 'Bearer ' + team[k].key() }, { model, messages: [{ role: 'user', content: prompt }], temperature: 1 }, o.long);
   return j.choices?.[0]?.message?.content || '';
 };
+const own = (k, model) => async (prompt, o = {}) => {
+  const h = team[k]; h.used++;
+  let j, t;
+  const late = new Promise((_, no) => { t = setTimeout(() => no(new Error('late')), o.long ? 170000 : 55000); });
+  try { j = await Promise.race([E.AI.run(model, { messages: [{ role: 'user', content: prompt }], max_tokens: 2500 }), late]); }
+  catch (e) {
+    const m = String(e?.message || e), out = /4006|neurons|allocation|daily/i.test(m);
+    if (out) sleep(h, nextDay(), 'daily limit'); else if (/5007|5028|no such model|deprecat|billing|paid/i.test(m)) sleep(h, nextDay(), 'this model is not free now');
+    throw new Error(h.name + (m === 'late' ? ' was too slow' : out ? ' reached its limit' : ' did not answer'));
+  } finally { clearTimeout(t); }
+  const a = j?.choices?.[0]?.message?.content ?? j?.response ?? '';
+  return typeof a === 'string' ? a : JSON.stringify(a);
+};
 export function parse(t) {
   const a = t.indexOf('['), b = t.lastIndexOf(']');
   if (a < 0 || b < a) return [];
@@ -80,10 +99,13 @@ const RULES = `You help Mudareb, a Kurdish gym app, make 45 to 65 second funny 3
 Rules: no insults about bodies, people, religion or cities. No steroids, medicines, crash diets or water cutting. Never invent a study or a number. Never ask viewers to comment or share. Dangerous lifting is never shown as correct.`;
 const ASK = { gemini: askGemini, openrouter: askOpenRouter, groq: plain('groq', GQ, E.GROQ_MODEL || 'openai/gpt-oss-120b'),
   mistral: plain('mistral', E.MISTRAL_URL || 'https://api.mistral.ai/v1', E.MISTRAL_MODEL || 'mistral-small-latest'),
-  cerebras: plain('cerebras', E.CEREBRAS_URL || 'https://api.cerebras.ai/v1', E.CEREBRAS_MODEL || 'gpt-oss-120b') };
+  cerebras: plain('cerebras', E.CEREBRAS_URL || 'https://api.cerebras.ai/v1', E.CEREBRAS_MODEL || 'gpt-oss-120b'),
+  gemma: own('gemma', '@cf/google/gemma-4-26b-a4b-it'), glm: own('glm', '@cf/zai-org/glm-4.7-flash'), gptoss: own('gptoss', '@cf/openai/gpt-oss-20b'),
+  llama: own('llama', '@cf/meta/llama-4-scout-17b-16e-instruct'), qwen: own('qwen', '@cf/qwen/qwen3.8-27b') };
 
 async function bestIdeas({ topic = '', avoid = '', count = 3 }) {
-  const on = Object.keys(team).filter(k => awake(team[k])), notes = [];
+  const up = Object.keys(team).filter(k => awake(team[k])), at = up.length ? Math.floor(Math.random() * up.length) : 0, notes = [];
+  const on = [...up.slice(at), ...up.slice(0, at)].slice(0, 3);          // three at a time, so nobody is used up at once
   if (!on.length) return 'All helpers are asleep or have no key.\n' + status();
   const make = `${RULES}\nTopic or type: ${cut(topic, 400) || 'any: exercise form, food fact, science fact, this vs that, funny gym moment'}\nAlready made, do not repeat: ${cut(avoid, 1500) || 'nothing'}\nWrite ${on.length > 1 ? 5 : 6} different ideas, short, without long thinking. Reply with a JSON array only: [{"title":"max 10 words","hook":"first line, max 15 words","picture":"what we see, max 20 words","joke":"max 15 words","check":"the one claim a scientist must check"}]`;
   const made = await Promise.allSettled(on.map(k => ASK[k](make)));
@@ -118,7 +140,7 @@ async function askHelper({ job = '' }) {
   return (notes.join('. ') || 'All helpers are asleep.') + '\n' + status();
 }
 function status() {
-  return Object.values(team).map(h => { const on = awake(h); return `${h.name}: ${!h.key() ? 'no key yet' : on ? 'awake' : `asleep until ${new Date(h.until).toLocaleString('en-GB', { timeZone: 'Asia/Baghdad' })} Baghdad (${h.why})`}, ${h.used} of ${DAY_CAP} used today`; }).join('\n') + (lastModel ? `\nLast OpenRouter model: ${lastModel}` : '');
+  return Object.values(team).map(h => { const on = awake(h); return `${h.name}: ${!h.key() ? 'no key yet' : on ? 'awake' : `asleep until ${new Date(h.until).toLocaleString('en-GB', { timeZone: 'Asia/Baghdad' })} Baghdad (${h.why})`}, ${h.used} of ${h.cap || DAY_CAP} used today`; }).join('\n') + (lastModel ? `\nLast OpenRouter model: ${lastModel}` : '');
 }
 // ---- the hourly work: one writes 6 ideas, another scores them, a third makes the best ones better ----
 const TYPES = ['workout form: how to do one exercise correctly', 'food fact', 'science fact about training or sleep', 'this vs that: two exercises or methods', 'funny gym moment with a useful point'];
@@ -127,7 +149,7 @@ let box = { round: 0, avoid: '', ideas: [], log: '' };
 const tidy = (x, type) => ({ type: type.split(':')[0], title: cut(x.title, 90), hook: cut(x.hook, 130), picture: cut(x.picture, 170), joke: cut(x.joke, 130), check: cut(x.check, 150) });
 const line = (x, i) => `${i + 1}. ${x.title} | ${x.hook} | ${x.picture} | ${x.joke}`;
 async function hourly() {
-  const free = () => Object.keys(team).filter(k => awake(team[k]) && team[k].used < BACK_CAP);
+  const free = () => Object.keys(team).filter(k => awake(team[k]) && team[k].used < (team[k].cap || BACK_CAP));
   if (!free().length) { box.log = 'No helper is free now'; return; }
   const n = box.round++, type = TYPES[n % TYPES.length];
   const ask = async (step, p) => { const on = free(); if (!on.length) throw new Error('limit reached'); const k = on[(n + step) % on.length]; return [k, parse(await ASK[k](p, { long: true, shift: n + step }))]; };
@@ -188,7 +210,7 @@ export class Team extends DurableObject {
     if (m?.method === 'tools/call') await this.save();
     return r;
   }
-  async hour() { await hourly(); await this.save(); }
+  async hour() { for (let i = 0; i < 2; i++) { await hourly(); await this.save(); } }
   save() { return this.ctx.storage.put({ box, team: Object.fromEntries(Object.entries(team).map(([k, h]) => [k, { until: h.until, why: h.why, used: h.used, day: h.day }])) }); }
 }
 export default {
