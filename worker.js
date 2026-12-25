@@ -168,15 +168,15 @@ async function wake(type, n) {
   let pick = [turn(0), turn(1), turn(2)], word = '';
   if (on.includes(CAPTAIN) && on.length > 3) try {
     const list = on.map(k => `${team[k].n}: used ${team[k].used} of ${team[k].cap || BACK_CAP}, last idea score ${team[k].last || 'none yet'}`).join('\n');
-    const t = await doing(CAPTAIN, () => ASK[CAPTAIN](`You are Number 1, the friendly captain of a small team of AI helpers. Pick who works on this job: 6 short ideas for a gym video, type "${type.split(':')[0]}".\nHelpers:\n${list}\nPick three different numbers: a writer, a judge and an improver. Prefer the ones who used less, and good scores for the writer. Give everybody a turn.\nReply with JSON only: {"writer":3,"judge":5,"improver":2,"say":"one short funny wake-up line, max 12 words"}`, { long: true }));
+    const t = await doing(CAPTAIN, () => ASK[CAPTAIN](`You are Number 1, the friendly captain of a small team of AI helpers. Pick who works on this job: 6 short ideas for a gym video, type "${type.split(':')[0]}".\nHelpers:\n${list}\nPick three different numbers: a writer, a judge and an improver. Prefer the ones who used less, and good scores for the writer. Give everybody a turn.\nReply with JSON only: {"writer":3,"judge":5,"improver":2,"say":"one short funny start-the-job line, max 12 words. Nobody sleeps, everybody is awake"}`, { long: true }));
     const v = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)), id = x => on.find(k => team[k].n === +x), p = [id(v.writer), id(v.judge), id(v.improver)];
     if (p.every(Boolean) && new Set(p).size === 3) { pick = p; word = cut(v.say, 90); }
   } catch { /* they take turns */ }
-  say(CAPTAIN, 'free', `Wake up ${[...new Set(pick)].map(call).join(', ')}! Job: ${type.split(':')[0]}. ${word}`);
+  say(CAPTAIN, 'free', `I need ${[...new Set(pick)].map(call).join(', ')}! Job: ${type.split(':')[0]}. ${word}`);
   return pick;
 }
 async function hourly(now) {
-  if (!now && box.ideas.filter(x => !x.given).length >= STOCK) { if (box.log !== 'no job') say(CAPTAIN, 'free', `We have ${STOCK} good ideas waiting. No job now, everybody can sleep.`); box.log = 'no job'; return; }
+  if (!now && box.ideas.filter(x => !x.given).length >= STOCK) { if (box.log !== 'no job') say(CAPTAIN, 'free', `We have ${STOCK} good ideas waiting. No job now. Everybody stay awake and ready.`); box.log = 'no job'; return; }
   if (!free().length) { box.log = 'No helper is free now'; return; }
   const n = box.round++, type = TYPES[n % TYPES.length];
   let who = '';
@@ -206,12 +206,12 @@ async function hourly(now) {
     } catch { say(who, 'free', 'I was too slow, so we keep the first version.'); }
     box.ideas = [...L.map(x => ({ ...x, at: Date.now() })), ...box.ideas].sort((a, b) => (a.given ? 1 : 0) - (b.given ? 1 : 0) || b.score - a.score).slice(0, 60);
     box.log = `${L.length} new, ${type.split(':')[0]}`;
-    say(CAPTAIN, 'free', `Good job. ${L.length} ideas saved for the manager. Back to sleep.`);
+    say(CAPTAIN, 'free', `Good job. ${L.length} ideas saved for the manager. Everybody stand ready.`);
   } catch (e) { box.log = e.message; if (who) say(who, CAPTAIN, `Sorry, ${e.message}. Next time.`); }
 }
 // for the rooms page: who sleeps, who works, what they said. No model call.
 const news = async () => JSON.stringify({
-  helpers: Object.entries(team).filter(([, h]) => h.key()).map(([k, h]) => { const up = awake(h); return { id: k, n: h.n, name: h.name, state: h.busy ? 'working' : up ? 'sleeping' : 'limit', until: up ? 0 : h.until, used: h.used, cap: h.cap || DAY_CAP }; }),
+  helpers: Object.entries(team).filter(([, h]) => h.key()).map(([k, h]) => { const up = awake(h); return { id: k, n: h.n, name: h.name, state: h.busy ? 'working' : up ? 'ready' : 'limit', until: up ? 0 : h.until, used: h.used, cap: h.cap || DAY_CAP }; }),
   chat: (box.chat || []).slice(-40), ideas: box.ideas.filter(x => !x.given).slice(0, 10), waiting: box.ideas.filter(x => !x.given).length, round: box.round,
 });
 async function savedIdeas({ count = 5, avoid = '' }) {
