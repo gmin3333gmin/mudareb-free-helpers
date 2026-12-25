@@ -13,9 +13,9 @@ const team = {
   gemini: { name: 'Gemini', key: () => E.GEMINI_API_KEY, until: 0, why: '', used: 0, day: '' },
   openrouter: { name: 'OpenRouter', key: () => E.OPENROUTER_API_KEY, until: 0, why: '', used: 0, day: '' },
   groq: { name: 'Groq', key: () => E.GROQ_API_KEY, until: 0, why: '', used: 0, day: '' },
-  mistral: { name: 'Mistral', key: () => E.MISTRAL_API_KEY, until: 0, why: '', used: 0, day: '' },
+  mistral: { name: 'Mistral', key: () => E.AI, cap: 8, until: 0, why: '', used: 0, day: '' },
   cerebras: { name: 'Cerebras', key: () => E.CEREBRAS_API_KEY, until: 0, why: '', used: 0, day: '' },
-  // these five need no key: they are Cloudflare's own free models (10,000 neurons a day together, then they only stop)
+  // these need no key, and neither does Mistral above: they are Cloudflare's own free models (10,000 neurons a day together, then they only stop)
   gemma: { name: 'Gemma', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
   glm: { name: 'GLM', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
   gptoss: { name: 'GPT-OSS', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
@@ -105,7 +105,7 @@ const cut = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const RULES = `You help Mudareb, a Kurdish gym app, make 45 to 65 second funny 3D gym videos. The main character is a silver robot-like gym hero.
 Rules: no insults about bodies, people, religion or cities. No steroids, medicines, crash diets or water cutting. Never invent a study or a number. Never ask viewers to comment or share. Dangerous lifting is never shown as correct.`;
 const ASK = { gemini: askGemini, openrouter: askOpenRouter, groq: plain('groq', GQ, E.GROQ_MODEL || 'openai/gpt-oss-120b'),
-  mistral: plain('mistral', E.MISTRAL_URL || 'https://api.mistral.ai/v1', E.MISTRAL_MODEL || 'mistral-small-latest'),
+  mistral: own('mistral', '@cf/mistralai/mistral-small-3.1-24b-instruct'),   // Cloudflare's copy: Mistral's own API is no longer free
   cerebras: plain('cerebras', E.CEREBRAS_URL || 'https://api.cerebras.ai/v1', E.CEREBRAS_MODEL || 'gpt-oss-120b'),
   gemma: own('gemma', '@cf/google/gemma-4-26b-a4b-it', QUICK), glm: own('glm', '@cf/zai-org/glm-4.7-flash', QUICK), gptoss: own('gptoss', '@cf/openai/gpt-oss-20b', { reasoning_effort: 'low' }),
   llama: own('llama', '@cf/meta/llama-4-scout-17b-16e-instruct'), qwen: own('qwen', '@cf/qwen/qwen3.8-27b', QUICK) };
