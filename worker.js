@@ -9,19 +9,21 @@ const GQ = E.GROQ_URL || 'https://api.groq.com/openai/v1';
 const OR = E.OPENROUTER_URL || 'https://openrouter.ai/api/v1';
 const CHINESE = ['qwen/', 'deepseek/', 'z-ai/', 'moonshotai/', 'tencent/', 'minimax/', 'baidu/'];
 const DAY_CAP = +(E.DAY_CAP || 48);          // calls a day for each helper, below the free limits
+// The numbers show that they are the free ones. Number 1 does his own job and also wakes the others.
+// Those with E.AI are Cloudflare's own free models: no key, 10,000 neurons a day together, then they only stop.
 const team = {
-  gemini: { name: 'Gemini', key: () => E.GEMINI_API_KEY, until: 0, why: '', used: 0, day: '' },
-  openrouter: { name: 'OpenRouter', key: () => E.OPENROUTER_API_KEY, until: 0, why: '', used: 0, day: '' },
-  groq: { name: 'Groq', key: () => E.GROQ_API_KEY, until: 0, why: '', used: 0, day: '' },
-  mistral: { name: 'Mistral', key: () => E.AI, cap: 8, until: 0, why: '', used: 0, day: '' },
-  cerebras: { name: 'Cerebras', key: () => E.CEREBRAS_API_KEY, until: 0, why: '', used: 0, day: '' },
-  // these need no key, and neither does Mistral above: they are Cloudflare's own free models (10,000 neurons a day together, then they only stop)
-  gemma: { name: 'Gemma', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
-  glm: { name: 'GLM', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
-  gptoss: { name: 'GPT-OSS', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
-  llama: { name: 'Llama', key: () => E.AI, cap: 12, until: 0, why: '', used: 0, day: '' },
-  qwen: { name: 'Qwen', key: () => E.AI, cap: 5, until: 0, why: '', used: 0, day: '' },
+  groq: { n: 1, name: 'Number 1 (Groq)', key: () => E.GROQ_API_KEY, until: 0, why: '', used: 0, day: '' },
+  openrouter: { n: 2, name: 'Number 2 (OpenRouter)', key: () => E.OPENROUTER_API_KEY, until: 0, why: '', used: 0, day: '' },
+  gemma: { n: 3, name: 'Number 3 (Gemma)', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
+  glm: { n: 4, name: 'Number 4 (GLM)', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
+  gptoss: { n: 5, name: 'Number 5 (GPT-OSS)', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
+  llama: { n: 6, name: 'Number 6 (Llama)', key: () => E.AI, cap: 12, until: 0, why: '', used: 0, day: '' },
+  qwen: { n: 7, name: 'Number 7 (Qwen)', key: () => E.AI, cap: 5, until: 0, why: '', used: 0, day: '' },
+  mistral: { n: 8, name: 'Number 8 (Mistral)', key: () => E.AI, cap: 8, until: 0, why: '', used: 0, day: '' },
+  gemini: { n: 9, name: 'Number 9 (Gemini)', key: () => E.GEMINI_API_KEY, until: 0, why: '', used: 0, day: '' },
+  cerebras: { n: 10, name: 'Number 10 (Cerebras)', key: () => E.CEREBRAS_API_KEY, until: 0, why: '', used: 0, day: '' },
 };
+const CAPTAIN = 'groq';
 const today = () => new Date().toISOString().slice(0, 10);
 const nextDay = () => Date.parse(today()) + 864e5;
 const sleep = (h, until, why) => { h.until = until; h.why = why; };
@@ -147,7 +149,7 @@ async function askHelper({ job = '', who = '' }) {
   return (notes.join('. ') || 'All helpers are asleep.') + '\n' + status();
 }
 function status() {
-  return Object.values(team).map(h => { const on = awake(h); return `${h.name}: ${!h.key() ? 'no key yet' : on ? 'awake' : `asleep until ${new Date(h.until).toLocaleString('en-GB', { timeZone: 'Asia/Baghdad' })} Baghdad (${h.why})`}, ${h.used} of ${h.cap || DAY_CAP} used today`; }).join('\n') + (lastModel ? `\nLast OpenRouter model: ${lastModel}` : '');
+  return Object.values(team).map(h => { const on = awake(h); return `${h.name}: ${!h.key() ? 'no key yet' : on ? 'ready' : `asleep until ${new Date(h.until).toLocaleString('en-GB', { timeZone: 'Asia/Baghdad' })} Baghdad (${h.why})`}, ${h.used} of ${h.cap || DAY_CAP} used today`; }).join('\n') + (lastModel ? `\nLast OpenRouter model: ${lastModel}` : '');
 }
 // ---- the hourly work: one writes 6 ideas, another scores them, a third makes the best ones better ----
 const TYPES = ['workout form: how to do one exercise correctly', 'food fact', 'science fact about training or sleep', 'this vs that: two exercises or methods', 'funny gym moment with a useful point'];
@@ -155,42 +157,79 @@ const SHAPE = '[{"title":"max 10 words","hook":"first line, max 15 words","pictu
 let box = { round: 0, avoid: '', ideas: [], log: '' };
 const tidy = (x, type) => ({ type: type.split(':')[0], title: cut(x.title, 90), hook: cut(x.hook, 130), picture: cut(x.picture, 170), joke: cut(x.joke, 130), check: cut(x.check, 150) });
 const line = (x, i) => `${i + 1}. ${x.title} | ${x.hook} | ${x.picture} | ${x.joke}`;
-async function hourly() {
-  const free = () => Object.keys(team).filter(k => awake(team[k]) && team[k].used < (team[k].cap || BACK_CAP));
+const STOCK = 24;            // enough unread ideas: no job, so everybody keeps sleeping and saves the free limit
+const call = k => 'Number ' + team[k].n;
+const say = (from, to, text) => { box.chat = [...(box.chat || []), { from, to, text: cut(text, 160), at: Date.now() }].slice(-60); };
+const free = () => Object.keys(team).filter(k => awake(team[k]) && team[k].used < (team[k].cap || BACK_CAP));
+const doing = async (k, f) => { team[k].busy = true; try { return await f(); } finally { team[k].busy = false; } };
+// Number 1 looks who is fresh and picks the three for this job. If he sleeps or answers badly, they take turns.
+async function wake(type, n) {
+  const on = free(), turn = i => on[(n + i) % on.length];
+  let pick = [turn(0), turn(1), turn(2)], word = '';
+  if (on.includes(CAPTAIN) && on.length > 3) try {
+    const list = on.map(k => `${team[k].n}: used ${team[k].used} of ${team[k].cap || BACK_CAP}, last idea score ${team[k].last || 'none yet'}`).join('\n');
+    const t = await doing(CAPTAIN, () => ASK[CAPTAIN](`You are Number 1, the friendly captain of a small team of AI helpers. Pick who works on this job: 6 short ideas for a gym video, type "${type.split(':')[0]}".\nHelpers:\n${list}\nPick three different numbers: a writer, a judge and an improver. Prefer the ones who used less, and good scores for the writer. Give everybody a turn.\nReply with JSON only: {"writer":3,"judge":5,"improver":2,"say":"one short funny wake-up line, max 12 words"}`, { long: true }));
+    const v = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)), id = x => on.find(k => team[k].n === +x), p = [id(v.writer), id(v.judge), id(v.improver)];
+    if (p.every(Boolean) && new Set(p).size === 3) { pick = p; word = cut(v.say, 90); }
+  } catch { /* they take turns */ }
+  say(CAPTAIN, 'free', `Wake up ${[...new Set(pick)].map(call).join(', ')}! Job: ${type.split(':')[0]}. ${word}`);
+  return pick;
+}
+async function hourly(now) {
+  if (!now && box.ideas.filter(x => !x.given).length >= STOCK) { if (box.log !== 'no job') say(CAPTAIN, 'free', `We have ${STOCK} good ideas waiting. No job now, everybody can sleep.`); box.log = 'no job'; return; }
   if (!free().length) { box.log = 'No helper is free now'; return; }
   const n = box.round++, type = TYPES[n % TYPES.length];
-  const ask = async (step, p) => { const on = free(); if (!on.length) throw new Error('limit reached'); const k = on[(n + step) % on.length]; return [k, parse(await ASK[k](p, { long: true, shift: n + step }))]; };
+  let who = '';
   try {
+    const crew = await wake(type, n);
+    const ask = async (step, p) => {
+      const on = free(); if (!on.length) throw new Error('limit reached');
+      const k = who = on.includes(crew[step]) ? crew[step] : on[(n + step) % on.length];
+      return [k, parse(await doing(k, () => ASK[k](p, { long: true, shift: n + step })))];
+    };
     const old = [box.avoid, ...box.ideas.slice(0, 40).map(x => x.title)].filter(Boolean).join('; ').slice(0, 4000);
-    const [by, raw] = await ask(0, `${RULES}\nVideo type: ${type}\nAlready used, do not repeat: ${old || 'nothing'}\nThink about what gym people laugh about and argue about. Write 6 different ideas. Reply with a JSON array only: ${SHAPE}`);
+    const [by, raw] = await ask(0, `${RULES}\nVideo type: ${type}\nAlready used, do not repeat: ${old || 'nothing'}\nEvery idea needs one useful point for people who train. Think about what gym people laugh about and argue about. Write 6 different ideas. Reply with a JSON array only: ${SHAPE}`);
     let L = raw.filter(x => x?.title).slice(0, 6).map(x => ({ ...tidy(x, type), by }));
-    if (!L.length) throw new Error(team[by].name + ' gave no usable ideas');
-    const [, votes] = await ask(1, `${RULES}\nBe a strict judge. Score each idea 1 to 10: a strong first 3 seconds, funny, useful, easy to show in 3D, new, and true. Reply with a JSON array only: [{"n":1,"score":7}]\n${L.map(line).join('\n')}`);
+    if (!L.length) throw new Error('my answer was not usable');
+    const [judge, votes] = await ask(1, `${RULES}\nBe a strict judge. Score each idea 1 to 10: a strong first 3 seconds, funny, useful, easy to show in 3D, new, and true. Reply with a JSON array only: [{"n":1,"score":7}]\n${L.map(line).join('\n')}`);
+    say(by, judge, `I wrote ${L.length} ideas. My favourite: "${L[0].title}". What do you think?`);
     for (const v of votes) if (L[v?.n - 1] && +v.score >= 1 && +v.score <= 10) L[v.n - 1].score = +v.score;
-    L = L.filter(x => x.score).sort((a, b) => b.score - a.score).slice(0, 2);
-    if (!L.length) throw new Error('the judge gave no scores');
+    L = L.filter(x => x.score).sort((a, b) => b.score - a.score);
+    if (!L.length) throw new Error('I gave no scores this time');
+    team[by].last = L[0].score;
+    say(judge, by, `"${L[0].title}" is the best, ${L[0].score} of 10.${L.length > 2 ? ` "${L.at(-1).title}" gets only ${L.at(-1).score}.` : ''}`);
+    L = L.slice(0, 2);
     try {
-      const [, better] = await ask(2, `${RULES}\nMake these ${L.length} video ideas better: a stronger first line, a funnier and more visual joke, simple words. Keep each topic and its order. Add no new facts. Reply with a JSON array only: ${SHAPE}\n${L.map(line).join('\n')}`);
+      const [fixer, better] = await ask(2, `${RULES}\nMake these ${L.length} video ideas better: a stronger first line, a funnier and more visual joke, simple words. Keep each topic and its order. Add no new facts. Reply with a JSON array only: ${SHAPE}\n${L.map(line).join('\n')}`);
+      if (better[0]?.title) say(fixer, by, `I made it stronger. New first line: "${cut(better[0].hook, 100)}"`);
       L = L.map((x, i) => better[i]?.title ? { ...x, ...tidy(better[i], type), check: x.check || cut(better[i].check, 150) } : x);
-    } catch { /* keep the first version */ }
+    } catch { say(who, 'free', 'I was too slow, so we keep the first version.'); }
     box.ideas = [...L.map(x => ({ ...x, at: Date.now() })), ...box.ideas].sort((a, b) => (a.given ? 1 : 0) - (b.given ? 1 : 0) || b.score - a.score).slice(0, 60);
     box.log = `${L.length} new, ${type.split(':')[0]}`;
-  } catch (e) { box.log = e.message; }
+    say(CAPTAIN, 'free', `Good job. ${L.length} ideas saved for the manager. Back to sleep.`);
+  } catch (e) { box.log = e.message; if (who) say(who, CAPTAIN, `Sorry, ${e.message}. Next time.`); }
 }
+// for the rooms page: who sleeps, who works, what they said. No model call.
+const news = async () => JSON.stringify({
+  helpers: Object.entries(team).filter(([, h]) => h.key()).map(([k, h]) => { const up = awake(h); return { id: k, n: h.n, name: h.name, state: h.busy ? 'working' : up ? 'sleeping' : 'limit', until: up ? 0 : h.until, used: h.used, cap: h.cap || DAY_CAP }; }),
+  chat: (box.chat || []).slice(-40), ideas: box.ideas.filter(x => !x.given).slice(0, 10), waiting: box.ideas.filter(x => !x.given).length, round: box.round,
+});
 async function savedIdeas({ count = 5, avoid = '' }) {
   if (avoid) box.avoid = String(avoid).slice(0, 3000);
   const L = box.ideas.filter(x => !x.given).slice(0, Math.max(1, Math.min(10, +count || 5)));
   for (const x of L) x.given = true;
-  return (L.map((x, i) => `${i + 1}. [${x.type}] ${x.title} (${x.score}, ${x.by})\nHook: ${x.hook}\nPicture: ${x.picture}\nJoke: ${x.joke}\nCheck: ${x.check}`).join('\n\n') || 'Nothing saved yet. The team works every hour.') + `\n\n${box.ideas.filter(x => !x.given).length} more saved. Rounds: ${box.round}. Last round: ${box.log || 'none yet'}`;
+  return (L.map((x, i) => `${i + 1}. [${x.type}] ${x.title} (${x.score}, ${x.by}, Number ${team[x.by]?.n || '?'})\nHook: ${x.hook}\nPicture: ${x.picture}\nJoke: ${x.joke}\nCheck: ${x.check}`).join('\n\n') || 'Nothing saved yet. The team works every hour.') + `\n\n${box.ideas.filter(x => !x.given).length} more saved. Rounds: ${box.round}. Last round: ${box.log || 'none yet'}`;
 }
 const RO = { readOnlyHint: true, openWorldHint: true };
 const TOOLS = [
   { name: 'saved_ideas', annotations: { openWorldHint: false }, description: 'Read this first. The team works alone every hour; this returns the best saved ideas once each, without a new model call. Pass avoid (titles from the library, the bag and today) so the next rounds do not repeat them. Claims still need checking.', inputSchema: { type: 'object', properties: { count: { type: 'integer', minimum: 1, maximum: 10 }, avoid: { type: 'string' } } } },
+  { name: 'team_news', annotations: { readOnlyHint: true, openWorldHint: false }, description: 'For the rooms page: JSON with who sleeps or works, the free team chat and waiting ideas. No model call.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'start_job', annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }, description: 'Give the free team one job now instead of waiting for the next hour. They work in the background: read team_news after a minute or two.', inputSchema: { type: 'object', properties: {} } },
   { name: 'best_ideas', annotations: RO, description: 'Free helpers (Gemini, Groq and free OpenRouter models, Chinese ones first) write video ideas and judge each other. Returns only the best few. Send no private data. Claims still need checking.', inputSchema: { type: 'object', properties: { topic: { type: 'string', description: 'Topic or video type' }, avoid: { type: 'string', description: 'Titles from the library, the bag and today, so nothing is repeated' }, count: { type: 'integer', minimum: 1, maximum: 6 } } } },
   { name: 'ask_helper', annotations: RO, description: 'Give one awake free helper a small writing job: hooks, jokes, captions, hashtags or a first draft. Send no private data.', inputSchema: { type: 'object', properties: { job: { type: 'string' }, who: { type: 'string', enum: Object.keys(team), description: 'Leave out to take the first one that is awake' } }, required: ['job'] } },
   { name: 'helpers_status', annotations: RO, description: 'Which free helpers are awake or asleep, and until when.', inputSchema: { type: 'object', properties: {} } },
 ];
-const RUN = { saved_ideas: savedIdeas, best_ideas: bestIdeas, ask_helper: askHelper, helpers_status: async () => status() };
+const RUN = { start_job: async () => 'Started', saved_ideas: savedIdeas, team_news: news, best_ideas: bestIdeas, ask_helper: askHelper, helpers_status: async () => status() };
 async function rpc(m) {
   const ok = result => ({ jsonrpc: '2.0', id: m.id, result }), bad = (code, message) => ({ jsonrpc: '2.0', id: m.id ?? null, error: { code, message } });
   if (m?.id === undefined) return null;
@@ -213,12 +252,18 @@ export class Team extends DurableObject {
     ctx.blockConcurrencyWhile(async () => { const v = await ctx.storage.get('team'); for (const k in v || {}) if (team[k]) { Object.assign(team[k], v[k]); if (team[k].why === 'the key was refused') team[k].until = 0; } box = { ...box, ...(await ctx.storage.get('box') || {}) }; });
   }
   async run(m) {
+    if (m?.method === 'tools/call' && m.params?.name === 'start_job') {
+      const wait = (this.last || 0) + 90000 - Date.now(), text = this.on ? 'They are already working.' : wait > 0 ? 'They just finished. Try again in a minute.' : 'Number 1 is waking the team up.';
+      if (!this.on && wait <= 0) this.ctx.waitUntil(this.job(true));
+      return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } };
+    }
     const r = await rpc(m);
     if (m?.method === 'tools/call') await this.save();
     return r;
   }
-  async hour() { for (let i = 0; i < 2; i++) { await hourly(); await this.save(); } }
-  save() { return this.ctx.storage.put({ box, team: Object.fromEntries(Object.entries(team).map(([k, h]) => [k, { until: h.until, why: h.why, used: h.used, day: h.day }])) }); }
+  async job(now) { if (this.on) return; this.on = true; try { await hourly(now); } finally { this.on = false; this.last = Date.now(); await this.save(); } }
+  async hour() { for (let i = 0; i < 2; i++) await this.job(); }
+  save() { return this.ctx.storage.put({ box, team: Object.fromEntries(Object.entries(team).map(([k, h]) => [k, { until: h.until, why: h.why, used: h.used, day: h.day, last: h.last || 0 }])) }); }
 }
 export default {
   async scheduled(e, env) { await env.TEAM.get(env.TEAM.idFromName('mudareb')).hour(); },
