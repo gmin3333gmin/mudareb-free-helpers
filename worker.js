@@ -252,6 +252,9 @@ export class Team extends DurableObject {
     ctx.blockConcurrencyWhile(async () => { const v = await ctx.storage.get('team'); for (const k in v || {}) if (team[k]) { Object.assign(team[k], v[k]); if (team[k].why === 'the key was refused') team[k].until = 0; } box = { ...box, ...(await ctx.storage.get('box') || {}) }; });
   }
   async run(m) {
+    // Claude can keep an old list of our tools for a while. These short jobs reach the newer ones through ask_helper.
+    const other = { 'page:news': 'team_news', 'page:start': 'start_job', 'page:saved': 'saved_ideas' }[m?.params?.name === 'ask_helper' && m.params.arguments?.job];
+    if (other) m.params = { name: other, arguments: {} };
     if (m?.method === 'tools/call' && m.params?.name === 'start_job') {
       const wait = (this.last || 0) + 90000 - Date.now(), text = this.on ? 'They are already working.' : wait > 0 ? 'They just finished. Try again in a minute.' : 'Number 1 is waking the team up.';
       if (!this.on && wait <= 0) this.ctx.waitUntil(this.job(true));
