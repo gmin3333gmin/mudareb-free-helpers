@@ -1,10 +1,9 @@
 // Mudareb free helpers: Gemini + free OpenRouter models write ideas, judge each other, and Claude reads only the best ones.
-// Keys live only in the server's environment settings. They are never logged or returned.
-import http from 'node:http';
+// Keys live only in the Worker's secrets. They are never logged or returned.
+import { DurableObject } from 'cloudflare:workers';
 import { timingSafeEqual, createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
 
-const E = process.env;
+import { env as E } from 'cloudflare:workers';
 const GEM = E.GEMINI_URL || 'https://generativelanguage.googleapis.com/v1beta';
 const GQ = E.GROQ_URL || 'https://api.groq.com/openai/v1';
 const OR = E.OPENROUTER_URL || 'https://openrouter.ai/api/v1';
@@ -76,7 +75,7 @@ const RULES = `You help Mudareb, a Kurdish gym app, make 45 to 65 second funny 3
 Rules: no insults about bodies, people, religion or cities. No steroids, medicines, crash diets or water cutting. Never invent a study or a number. Never ask viewers to comment or share. Dangerous lifting is never shown as correct.`;
 const ASK = { gemini: askGemini, openrouter: askOpenRouter, groq: askGroq };
 
-export async function bestIdeas({ topic = '', avoid = '', count = 3 }) {
+async function bestIdeas({ topic = '', avoid = '', count = 3 }) {
   const on = Object.keys(team).filter(k => awake(team[k])), notes = [];
   if (!on.length) return 'All helpers are asleep or have no key.\n' + status();
   const make = `${RULES}\nTopic or type: ${cut(topic, 400) || 'any: exercise form, food fact, science fact, this vs that, funny gym moment'}\nAlready made, do not repeat: ${cut(avoid, 1500) || 'nothing'}\nWrite 6 different ideas. Reply with a JSON array only: [{"title":"max 10 words","hook":"first line, max 15 words","picture":"what we see, max 20 words","joke":"max 15 words","check":"the one claim a scientist must check"}]`;
@@ -111,7 +110,7 @@ async function askHelper({ job = '' }) {
   }
   return (notes.join('. ') || 'All helpers are asleep.') + '\n' + status();
 }
-export function status() {
+function status() {
   return Object.values(team).map(h => { const on = awake(h); return `${h.name}: ${!h.key() ? 'no key yet' : on ? 'awake' : `asleep until ${new Date(h.until).toLocaleString('en-GB', { timeZone: 'Asia/Baghdad' })} Baghdad (${h.why})`}, ${h.used} of ${DAY_CAP} used today`; }).join('\n') + (lastModel ? `\nLast OpenRouter model: ${lastModel}` : '');
 }
 const RO = { readOnlyHint: true, openWorldHint: true };
@@ -135,20 +134,30 @@ async function rpc(m) {
   return bad(-32601, 'Unknown method');
 }
 const same = (a, b) => { const h = s => createHash('sha256').update(s).digest(); return timingSafeEqual(h(a), h(b)); };
-export const server = http.createServer((q, s) => {
-  const send = (c, o) => { s.writeHead(c, { 'content-type': 'application/json' }); s.end(o === undefined ? '' : JSON.stringify(o)); };
-  const path = q.url.split('?')[0];
-  if (path === '/health') return send(200, { ok: true });
-  let given = ''; try { given = decodeURIComponent(path.slice(5)); } catch { /* bad address */ }
-  if (!E.SECRET_PATH || !path.startsWith('/mcp/') || !same(given, E.SECRET_PATH)) return send(404, { error: 'not found' });
-  if (q.method !== 'POST') return send(405, { error: 'POST only' });
-  let b = '', big = false;
-  q.setEncoding('utf8');
-  q.on('data', d => { if (big) return; b += d; if (b.length > 1e5) { big = true; send(413, { error: 'too big' }); } });
-  q.on('end', async () => {
-    if (big) return;
+const send = (c, o) => o === undefined ? new Response(null, { status: c }) : Response.json(o, { status: c });
+// one small memory for the whole team: how much each helper was used today, and until when it sleeps
+export class Team extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => { const v = await ctx.storage.get('team'); for (const k in v || {}) if (team[k]) Object.assign(team[k], v[k]); });
+  }
+  async run(m) {
+    const r = await rpc(m);
+    if (m?.method === 'tools/call') await this.ctx.storage.put('team', Object.fromEntries(Object.entries(team).map(([k, h]) => [k, { until: h.until, why: h.why, used: h.used, day: h.day }])));
+    return r;
+  }
+}
+export default {
+  async fetch(q, env) {
+    const path = new URL(q.url).pathname;
+    if (path === '/health') return send(200, { ok: true });
+    let given = ''; try { given = decodeURIComponent(path.slice(5)); } catch { /* bad address */ }
+    if (!E.SECRET_PATH || !path.startsWith('/mcp/') || !same(given, E.SECRET_PATH)) return send(404, { error: 'not found' });
+    if (q.method !== 'POST') return send(405, { error: 'POST only' });
+    const b = await q.text();
+    if (b.length > 1e5) return send(413, { error: 'too big' });
     let m; try { m = JSON.parse(b); } catch { return send(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Bad JSON' } }); }
-    const r = await rpc(m); r ? send(200, r) : send(202);
-  });
-});
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) server.listen(E.PORT || 3000, '0.0.0.0', () => console.log('helpers ready'));
+    const r = await env.TEAM.get(env.TEAM.idFromName('mudareb')).run(m);
+    return r ? send(200, r) : send(202);
+  },
+};
