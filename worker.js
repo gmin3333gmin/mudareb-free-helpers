@@ -56,9 +56,11 @@ async function freeModels() {
   if (Date.now() - models.at < 6 * 36e5 && models.ids.length) return models.ids;
   try {
     const j = await (await fetch(OR + '/models', { signal: AbortSignal.timeout(15000) })).json();
-    const free = j.data.filter(m => m.id.endsWith(':free') && +m.pricing?.prompt === 0 && +m.pricing?.completion === 0 && !/coder|vision|-vl|embed|guard|safety/i.test(m.id));
+    const free = j.data.filter(m => m.id.endsWith(':free') && +m.pricing?.prompt === 0 && +m.pricing?.completion === 0 && !/coder|vision|-vl|embed|guard|safety|audio|stt|tts|uncensored/i.test(m.id) && !((+m.id.match(/[-\/](\d+(?:\.\d+)?)b\b/)?.[1] || 99) < 20));
     const cn = CHINESE.map(p => free.filter(m => m.id.startsWith(p)).sort((a, b) => (b.created || 0) - (a.created || 0))[0]).filter(Boolean);
-    models = { at: Date.now(), ids: [...cn.map(m => m.id), 'openrouter/free'] };
+    const rest = free.filter(m => !cn.includes(m)).sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 6);
+    models = { at: Date.now(), ids: [...cn, ...rest].map(m => m.id) };
+    if (!models.ids.length) models.ids = ['openrouter/free'];
   } catch { models = { at: Date.now() - 5.5 * 36e5, ids: ['openrouter/free'] }; }
   return models.ids;
 }
@@ -76,11 +78,15 @@ const plain = (k, url, model) => async (prompt, o = {}) => {
   const j = await post(team[k], url + '/chat/completions', { authorization: 'Bearer ' + team[k].key() }, { model, messages: [{ role: 'user', content: prompt }], temperature: 1 }, o.long);
   return j.choices?.[0]?.message?.content || '';
 };
-const own = (k, model) => async (prompt, o = {}) => {
+const QUICK = { chat_template_kwargs: { enable_thinking: false } };
+const own = (k, model, extra = {}) => async (prompt, o = {}) => {
   const h = team[k]; h.used++;
   let j, t;
   const late = new Promise((_, no) => { t = setTimeout(() => no(new Error('late')), o.long ? 170000 : 55000); });
-  try { j = await Promise.race([E.AI.run(model, { messages: [{ role: 'user', content: prompt }], max_tokens: 2500 }), late]); }
+  const job = { messages: [{ role: 'user', content: prompt }], max_tokens: 3000 };
+  // think less, so the answer is not cut off; if a model does not know the setting, ask again without it
+  const go = E.AI.run(model, { ...job, ...extra }).catch(e => { if (/5006|schema|invalid|unknown|unexpected/i.test(String(e?.message))) return E.AI.run(model, job); throw e; });
+  try { j = await Promise.race([go, late]); }
   catch (e) {
     const m = String(e?.message || e), out = /4006|neurons|allocation|daily/i.test(m);
     if (out) sleep(h, nextDay(), 'daily limit'); else if (/5007|5028|no such model|deprecat|billing|paid/i.test(m)) sleep(h, nextDay(), 'this model is not free now');
@@ -90,9 +96,10 @@ const own = (k, model) => async (prompt, o = {}) => {
   return typeof a === 'string' ? a : JSON.stringify(a);
 };
 export function parse(t) {
+  t = String(t || '').replace(/<think>[\s\S]*?<\/think>/g, '');
   const a = t.indexOf('['), b = t.lastIndexOf(']');
-  if (a < 0 || b < a) return [];
-  try { const v = JSON.parse(t.slice(a, b + 1)); return Array.isArray(v) ? v : []; } catch { return []; }
+  if (a >= 0 && b > a) try { const v = JSON.parse(t.slice(a, b + 1)); if (Array.isArray(v) && v.length) return v; } catch { /* cut off or untidy: take the whole pieces below */ }
+  return (t.match(/\{[^{}]*\}/g) || []).map(x => { try { return JSON.parse(x); } catch { return null; } }).filter(Boolean);
 }
 const cut = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const RULES = `You help Mudareb, a Kurdish gym app, make 45 to 65 second funny 3D gym videos. The main character is a silver robot-like gym hero.
@@ -100,8 +107,8 @@ Rules: no insults about bodies, people, religion or cities. No steroids, medicin
 const ASK = { gemini: askGemini, openrouter: askOpenRouter, groq: plain('groq', GQ, E.GROQ_MODEL || 'openai/gpt-oss-120b'),
   mistral: plain('mistral', E.MISTRAL_URL || 'https://api.mistral.ai/v1', E.MISTRAL_MODEL || 'mistral-small-latest'),
   cerebras: plain('cerebras', E.CEREBRAS_URL || 'https://api.cerebras.ai/v1', E.CEREBRAS_MODEL || 'gpt-oss-120b'),
-  gemma: own('gemma', '@cf/google/gemma-4-26b-a4b-it'), glm: own('glm', '@cf/zai-org/glm-4.7-flash'), gptoss: own('gptoss', '@cf/openai/gpt-oss-20b'),
-  llama: own('llama', '@cf/meta/llama-4-scout-17b-16e-instruct'), qwen: own('qwen', '@cf/qwen/qwen3.8-27b') };
+  gemma: own('gemma', '@cf/google/gemma-4-26b-a4b-it', QUICK), glm: own('glm', '@cf/zai-org/glm-4.7-flash', QUICK), gptoss: own('gptoss', '@cf/openai/gpt-oss-20b', { reasoning_effort: 'low' }),
+  llama: own('llama', '@cf/meta/llama-4-scout-17b-16e-instruct'), qwen: own('qwen', '@cf/qwen/qwen3.8-27b', QUICK) };
 
 async function bestIdeas({ topic = '', avoid = '', count = 3 }) {
   const up = Object.keys(team).filter(k => awake(team[k])), at = up.length ? Math.floor(Math.random() * up.length) : 0, notes = [];
@@ -130,11 +137,11 @@ async function bestIdeas({ topic = '', avoid = '', count = 3 }) {
   return ideas.sort((a, b) => b.score - a.score).slice(0, n).map((x, i) => `${i + 1}. ${x.title} (${x.score ? x.score.toFixed(1) : 'not scored'}, ${team[x.by].name})\nHook: ${x.hook}\nPicture: ${x.picture}\nJoke: ${x.joke}\nCheck: ${x.check}`).join('\n\n')
     + `\n\nFrom ${ideas.length} ideas.${notes.length ? ' ' + notes.join('. ') + '.' : ''}`;
 }
-async function askHelper({ job = '' }) {
+async function askHelper({ job = '', who = '' }) {
   const notes = [];
   for (const k of Object.keys(team)) {
-    if (!awake(team[k])) continue;
-    try { const t = await ASK[k](`${RULES}\nJob: ${String(job).slice(0, 6000)}\nReply with a JSON array of short strings only.`); const L = parse(t); if (L.length) return L.slice(0, 20).map(x => '- ' + cut(typeof x === 'string' ? x : JSON.stringify(x), 600)).join('\n') + `\n(${team[k].name})`; notes.push(team[k].name + ' gave no usable answer'); }
+    if (!awake(team[k]) || who && team[who] && k !== who) continue;
+    try { const t = await ASK[k](`${RULES}\nJob: ${String(job).slice(0, 6000)}\nReply with a JSON array of short strings only.`); const L = parse(t); if (L.length) return L.slice(0, 20).map(x => '- ' + cut(typeof x === 'string' ? x : JSON.stringify(x), 600)).join('\n') + `\n(${team[k].name})`; notes.push(`${team[k].name} gave no usable answer (${t.length} letters)`); }
     catch (e) { notes.push(e.message); }
   }
   return (notes.join('. ') || 'All helpers are asleep.') + '\n' + status();
@@ -180,7 +187,7 @@ const RO = { readOnlyHint: true, openWorldHint: true };
 const TOOLS = [
   { name: 'saved_ideas', annotations: { openWorldHint: false }, description: 'Read this first. The team works alone every hour; this returns the best saved ideas once each, without a new model call. Pass avoid (titles from the library, the bag and today) so the next rounds do not repeat them. Claims still need checking.', inputSchema: { type: 'object', properties: { count: { type: 'integer', minimum: 1, maximum: 10 }, avoid: { type: 'string' } } } },
   { name: 'best_ideas', annotations: RO, description: 'Free helpers (Gemini, Groq and free OpenRouter models, Chinese ones first) write video ideas and judge each other. Returns only the best few. Send no private data. Claims still need checking.', inputSchema: { type: 'object', properties: { topic: { type: 'string', description: 'Topic or video type' }, avoid: { type: 'string', description: 'Titles from the library, the bag and today, so nothing is repeated' }, count: { type: 'integer', minimum: 1, maximum: 6 } } } },
-  { name: 'ask_helper', annotations: RO, description: 'Give one awake free helper a small writing job: hooks, jokes, captions, hashtags or a first draft. Send no private data.', inputSchema: { type: 'object', properties: { job: { type: 'string' } }, required: ['job'] } },
+  { name: 'ask_helper', annotations: RO, description: 'Give one awake free helper a small writing job: hooks, jokes, captions, hashtags or a first draft. Send no private data.', inputSchema: { type: 'object', properties: { job: { type: 'string' }, who: { type: 'string', enum: Object.keys(team), description: 'Leave out to take the first one that is awake' } }, required: ['job'] } },
   { name: 'helpers_status', annotations: RO, description: 'Which free helpers are awake or asleep, and until when.', inputSchema: { type: 'object', properties: {} } },
 ];
 const RUN = { saved_ideas: savedIdeas, best_ideas: bestIdeas, ask_helper: askHelper, helpers_status: async () => status() };
