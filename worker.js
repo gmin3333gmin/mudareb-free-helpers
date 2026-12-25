@@ -141,7 +141,7 @@ async function askHelper({ job = '', who = '' }) {
   const notes = [];
   for (const k of Object.keys(team)) {
     if (!awake(team[k]) || who && team[who] && k !== who) continue;
-    try { const t = await ASK[k](`${RULES}\nJob: ${String(job).slice(0, 6000)}\nReply with a JSON array of short strings only.`); const L = parse(t); if (L.length) return L.slice(0, 20).map(x => '- ' + cut(typeof x === 'string' ? x : JSON.stringify(x), 600)).join('\n') + `\n(${team[k].name})`; notes.push(`${team[k].name} gave no usable answer (${t.length} letters)`); }
+    try { const t = await ASK[k](`${RULES}\nJob: ${String(job).slice(0, 6000)}\nReply with a JSON array of short strings only.`); const p = parse(t), L = p.length ? p : t.replace(/<think>[\s\S]*?<\/think>/g, '').split('\n').map(x => x.replace(/^[\s\-*\d.)"\[]+|[\s",\]]+$/g, '')).filter(x => x.length > 5); if (L.length) return L.slice(0, 20).map(x => '- ' + cut(typeof x === 'string' ? x : JSON.stringify(x), 600)).join('\n') + `\n(${team[k].name})`; notes.push(`${team[k].name} gave no usable answer (${t.length} letters)`); }
     catch (e) { notes.push(e.message); }
   }
   return (notes.join('. ') || 'All helpers are asleep.') + '\n' + status();
@@ -210,7 +210,7 @@ const send = (c, o) => o === undefined ? new Response(null, { status: c }) : Res
 export class Team extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    ctx.blockConcurrencyWhile(async () => { const v = await ctx.storage.get('team'); for (const k in v || {}) if (team[k]) Object.assign(team[k], v[k]); box = { ...box, ...(await ctx.storage.get('box') || {}) }; });
+    ctx.blockConcurrencyWhile(async () => { const v = await ctx.storage.get('team'); for (const k in v || {}) if (team[k]) { Object.assign(team[k], v[k]); if (team[k].why === 'the key was refused') team[k].until = 0; } box = { ...box, ...(await ctx.storage.get('box') || {}) }; });
   }
   async run(m) {
     const r = await rpc(m);
