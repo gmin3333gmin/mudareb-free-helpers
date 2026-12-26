@@ -297,7 +297,7 @@ async function hourly(now) {
 const news = async () => JSON.stringify({
   helpers: Object.entries(team).filter(([, h]) => h.key()).map(([k, h]) => { const up = awake(h); return { id: k, n: h.n, name: h.name, state: h.busy ? 'working' : up ? 'ready' : 'limit', until: up ? 0 : h.until, used: h.used, cap: h.cap || DAY_CAP }; }),
   chat: (box.chat || []).slice(-40), ideas: box.ideas.filter(x => !x.given).slice(0, 10).map(({ type, title, hook, by, score, plan }) => ({ type, title, hook, by, score, ready: !!plan })),
-  room: (box.room || []).map(x => x.id), packs: (box.room || []).filter(x => done(x) || x.tried > 2 && x.plan).slice(0, 12).map(x => ({ id: x.id, ...Object.fromEntries(PARTS.filter(f => x[f]?.length).map(f => [f, x[f]])) })), waiting: box.ideas.filter(x => !x.given).length, round: box.round, study: box.study || '', voice: { ready: !!E.ELEVENLABS_API_KEY, used: box.voiceDay === today() ? box.voiceUsed || 0 : 0, cap: VOICE_DAY }, log: box.log,
+  room: (box.room || []).map(x => x.id), packs: (box.room || []).filter(x => done(x) || x.tried > 2 && x.plan).slice(0, 12).map(x => ({ id: x.id, ...Object.fromEntries(PARTS.filter(f => x[f]?.length).map(f => [f, x[f]])) })), waiting: box.ideas.filter(x => !x.given).length, round: box.round, study: box.study || '', voice: { ready: !!E.ELEVENLABS_API_KEY, used: box.voiceDay === today() ? box.voiceUsed || 0 : 0, cap: VOICE_DAY, shelf: shelf().slice(-10).map(({ id, title, state }) => ({ id, title, state })) }, log: box.log,
 });
 async function savedIdeas({ count = 5, avoid = '' }) {
   if (avoid) box.avoid = String(avoid).slice(0, 3000);
@@ -308,12 +308,13 @@ async function savedIdeas({ count = 5, avoid = '' }) {
 // ---- the voice, ElevenLabs. This uses his own monthly voice credits, so the free helpers can never start it by themselves:
 // only make_voice does, for a finished script that the manager approved. The same text is never paid twice.
 const VOICES = { main: 'ZknUl7FEyjJuJPcNn4HF', second: 'ecgHeHsfy6ixsIKFfCkt', third: 'brYbJdvmrCtNBI75CYf6' }, VOICE_DAY = 6;
+const voiceKey = ({ text, who }) => 'voice:' + createHash('sha256').update(VOICES[who] + '|' + String(text).trim()).digest('hex').slice(0, 24);
 async function makeVoice({ text = '', who = 'main' }, store) {
   text = String(text).trim(); const id = VOICES[who], key = clean(E.ELEVENLABS_API_KEY);
   if (!key) return 'No voice key yet: ELEVENLABS_API_KEY is missing in Cloudflare.';
   if (!id) return 'who must be main, second or third';
   if (text.length < 2 || text.length > 1300) return 'The script must have 2 to 1300 letters.';
-  const name = 'voice:' + createHash('sha256').update(id + '|' + text).digest('hex').slice(0, 24), old = await store.get(name);
+  const name = voiceKey({ text, who }), old = await store.get(name);
   if (old) return old;
   if (box.voiceDay !== today()) { box.voiceDay = today(); box.voiceUsed = 0; }
   if (box.voiceUsed >= VOICE_DAY) return `The limit of ${VOICE_DAY} voices a day is reached.`;
@@ -326,6 +327,45 @@ async function makeVoice({ text = '', who = 'main' }, store) {
   if (out.length < 1.9e6) { await store.put(name, out); const all = [...(await store.list({ prefix: 'voice:' })).keys()]; for (const k of all.filter(k => k !== name).slice(0, Math.max(0, all.length - 8))) await store.delete(k); }
   say('voice', 'editor', `The voice is ready: ${text.length} letters, ${words.length} words with their times.`);
   return out;
+}
+// the shelf of ElevenLabs: scripts that the manager approved wait here, and he takes them one after the other
+// what the manager taught him. A script that breaks a rule is not spoken, so no credit is lost.
+function voiceRules(text) {
+  const letters = text.match(/\p{L}/gu) || [], kurdish = text.match(/\p{Script=Arabic}/gu) || [], bad = [];
+  if (kurdish.length < letters.length * .7) bad.push('it is not in Kurdish letters yet');
+  if (/[0-9]/.test(text)) bad.push('write the numbers as Kurdish words');
+  if (/کۆمێنت|شەیر|شێر بک|تاگ بک|comment|share/iu.test(text)) bad.push('it asks for comments or shares');
+  if (/https?:|#/.test(text)) bad.push('links and hashtags are not for the voice');
+  return bad;
+}
+const shelf = () => box.shelf || (box.shelf = []);
+function addVoice({ id = '', title = '', text = '', who = 'main' }) {
+  text = String(text).trim(); id = cut(id || title, 60);
+  if (!id || text.length < 2 || text.length > 1300) return 'Give id, title and a finished Kurdish script of 2 to 1300 letters.';
+  if (!VOICES[who]) return 'who must be main, second or third';
+  const bad = voiceRules(text); if (bad.length) { say('voice', 'editor', `I cannot say "${cut(title || id, 50)}" yet: ${bad.join(', ')}.`); return 'Not taken: ' + bad.join('; ') + '.'; }
+  if (shelf().some(x => x.id === id && x.text === text && x.who === who)) return 'This script is already on the shelf.';
+  const busy = shelf().some(x => x.state !== 'done' && x.state !== 'failed');
+  box.shelf = [...shelf().filter(x => x.id !== id), { id, title: cut(title || id, 90), text, who, state: 'waiting', at: Date.now() }].slice(-20);
+  if (busy) say('editor', 'shelf', `The voice robot is busy. I put "${cut(title || id, 60)}" on his shelf.`); else say('editor', 'voice', `The script of "${cut(title || id, 60)}" is ready for your voice.`);
+  return busy ? 'He is busy, so it waits on his shelf.' : 'He starts now.';
+}
+const voiceList = () => shelf().map(x => `${x.id}: ${x.title}, ${x.state}${x.note ? ' (' + x.note + ')' : ''}`).join('\n') || 'The shelf is empty.';
+async function getVoice(id, store) {
+  const x = shelf().find(y => y.id === id); if (!x) return 'Not on the shelf.\n' + voiceList();
+  return x.state === 'done' && await store.get(x.key) || `${x.title}: ${x.state}. ${x.note || ''}`;
+}
+const teach = () => { if (box.taught) return; box.taught = 1; say('manager', 'voice', 'Your rules: Mohamad is always the main voice, Ameen the second person, Km the third. One take only.'); say('manager', 'voice', 'Speak only finished Kurdish scripts that I approved. Never ask for comments or shares.'); };
+async function speak(store, save) {
+  if (E.ELEVENLABS_API_KEY) teach();
+  if (!E.ELEVENLABS_API_KEY) return;
+  for (let x; (x = shelf().find(y => y.state === 'waiting'));) {
+    if (box.voiceDay === today() && box.voiceUsed >= VOICE_DAY) return;        // tomorrow he goes on
+    x.state = 'working'; await save();
+    let v = ''; try { v = await makeVoice(x, store); JSON.parse(v); x.state = 'done'; x.key = voiceKey(x); } catch { x.state = 'failed'; x.note = cut(v || 'no answer from ElevenLabs', 160); }
+    if (x.state === 'done' && !shelf().some(y => y.state === 'waiting')) say('voice', 'manager', 'My shelf is empty. All voices are ready.');
+    await save();
+  }
 }
 async function checkAll(store) {
   const L = await Promise.all(Object.keys(team).filter(k => team[k].key()).map(async k => {
@@ -346,9 +386,10 @@ const TOOLS = [
   { name: 'ask_helper', annotations: RO, description: 'Give one awake free helper a small writing job: hooks, jokes, captions, hashtags or a first draft. Send no private data.', inputSchema: { type: 'object', properties: { job: { type: 'string' }, who: { type: 'string', enum: Object.keys(team), description: 'Leave out to take the first one that is awake' } }, required: ['job'] } },
   { name: 'review_video', annotations: RO, description: 'Number 1 reads a description of a video (first 3 seconds, script, cuts, length, and in words how it did against our normal) and says why it is probably weak, what to change, better hooks and one lesson that the writers then use. Send no names and no account numbers.', inputSchema: { type: 'object', properties: { about: { type: 'string' } }, required: ['about'] } },
   { name: 'make_voice', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }, description: 'Kurdish voice from his own ElevenLabs account. It uses his monthly voice credits: call it once, only for a finished script that the manager approved. Returns JSON with the time of every word and the MP3 as base64, so save the result to a file. The same text again costs nothing.', inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'The finished Kurdish script, at most 1300 letters' }, who: { type: 'string', enum: ['main', 'second', 'third'], description: 'main = Mohamad, second = Ameen, third = Km' } }, required: ['text'] } },
+  { name: 'voice_shelf', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }, description: 'Put a finished Kurdish script, approved by the manager, on the shelf of ElevenLabs. He makes them one after the other and uses the monthly voice credits. Get the result later with ask_helper: job voice:list, then voice:get ID (save the result to a file).', inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'The id of the video' }, title: { type: 'string' }, text: { type: 'string', description: 'The finished Kurdish script, at most 1300 letters' }, who: { type: 'string', enum: ['main', 'second', 'third'] } }, required: ['id', 'title', 'text'] } },
   { name: 'helpers_status', annotations: RO, description: 'Which free helpers are awake or asleep, and until when.', inputSchema: { type: 'object', properties: {} } },
 ];
-const RUN = { review_video: async a => review(a.about || ''),  start_job: async () => 'Started', saved_ideas: savedIdeas, team_news: news, best_ideas: bestIdeas, ask_helper: askHelper, helpers_status: async () => status() };
+const RUN = { voice_shelf: async a => addVoice(a), review_video: async a => review(a.about || ''),  start_job: async () => 'Started', saved_ideas: savedIdeas, team_news: news, best_ideas: bestIdeas, ask_helper: askHelper, helpers_status: async () => status() };
 async function rpc(m) {
   const ok = result => ({ jsonrpc: '2.0', id: m.id, result }), bad = (code, message) => ({ jsonrpc: '2.0', id: m.id ?? null, error: { code, message } });
   if (m?.id === undefined) return null;
@@ -368,7 +409,7 @@ const send = (c, o) => o === undefined ? new Response(null, { status: c }) : Res
 export class Team extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    ctx.blockConcurrencyWhile(async () => { const v = await ctx.storage.get('team'); for (const k in v || {}) if (team[k]) { Object.assign(team[k], v[k]); if (team[k].why === 'the key was refused') team[k].until = 0; } box = { ...box, ...(await ctx.storage.get('box') || {}) }; });
+    ctx.blockConcurrencyWhile(async () => { const v = await ctx.storage.get('team'); for (const k in v || {}) if (team[k]) { Object.assign(team[k], v[k]); if (team[k].why === 'the key was refused') team[k].until = 0; } box = { ...box, ...(await ctx.storage.get('box') || {}) }; for (const x of box.shelf || []) if (x.state === 'working') { x.state = 'failed'; x.note = 'stopped in the middle, look in ElevenLabs before a new try'; } });
   }
   async run(m) {
     // Claude can keep an old list of our tools for a while. These short jobs reach the newer ones through ask_helper.
@@ -380,6 +421,7 @@ export class Team extends DurableObject {
       if (box.room.some(open)) this.ctx.waitUntil(this.help());
       return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } };
     }
+    if (j === 'voice:list' || j && j.startsWith('voice:get ')) return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: j === 'voice:list' ? voiceList() : await getVoice(j.slice(10).trim(), this.ctx.storage) }] } };
     if (j === 'page:check') { const text = await checkAll(this.ctx.storage); await this.save(); return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } }; }
     if (j && /^review:/i.test(j)) m.params = { name: 'review_video', arguments: { about: j.slice(7) } };
     if (m?.method === 'tools/call' && m.params?.name === 'start_job') {
@@ -394,10 +436,12 @@ export class Team extends DurableObject {
     }
     const r = await rpc(m);
     if (m?.method === 'tools/call') await this.save();
+    if (m?.params?.name === 'voice_shelf') this.ctx.waitUntil(this.talk());
     return r;
   }
   async job(now) { if (this.on) return; this.on = true; try { await hourly(now); } finally { this.on = false; this.last = Date.now(); await this.save(); } }
-  async hour() { await this.job(); await this.help(); }
+  async hour() { await this.talk(); await this.job(); await this.help(); await this.talk(); }
+  async talk() { if (this.speaking) return; this.speaking = true; try { await speak(this.ctx.storage, () => this.save()); } finally { this.speaking = false; } }
   async help() { if (this.on) return; this.on = true; try { await helpOthers(); } finally { this.on = false; this.last = Date.now(); await this.save(); } }
   save() { return this.ctx.storage.put({ box, team: Object.fromEntries(Object.entries(team).map(([k, h]) => [k, { until: h.until, why: h.why, used: h.used, day: h.day, last: h.last || 0 }])) }); }
 }
