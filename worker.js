@@ -20,8 +20,9 @@ const team = {
   llama: { n: 6, name: 'Number 6 (Llama)', key: () => E.AI, cap: 12, until: 0, why: '', used: 0, day: '' },
   qwen: { n: 7, name: 'Number 7 (Qwen)', key: () => E.AI, cap: 5, until: 0, why: '', used: 0, day: '' },
   mistral: { n: 8, name: 'Number 8 (Mistral)', key: () => E.AI, cap: 8, until: 0, why: '', used: 0, day: '' },
-  gemini: { n: 9, name: 'Number 9 (Gemini)', key: () => E.GEMINI_API_KEY, until: 0, why: '', used: 0, day: '' },
-  cerebras: { n: 10, name: 'Number 10 (Cerebras)', key: () => E.CEREBRAS_API_KEY, until: 0, why: '', used: 0, day: '' },
+  sambanova: { n: 9, name: 'Number 9 (SambaNova)', key: () => E.SAMBANOVA_API_KEY, cap: 16, until: 0, why: '', used: 0, day: '' },
+  gemini: { n: 10, name: 'Number 10 (Gemini)', key: () => E.GEMINI_API_KEY, until: 0, why: '', used: 0, day: '' },
+  cerebras: { n: 11, name: 'Number 11 (Cerebras)', key: () => E.CEREBRAS_API_KEY, until: 0, why: '', used: 0, day: '' },
 };
 const CAPTAIN = 'groq';
 const today = () => new Date().toISOString().slice(0, 10);
@@ -108,6 +109,7 @@ const RULES = `You help Mudareb, a Kurdish gym app, make 45 to 65 second funny 3
 Rules: no insults about bodies, people, religion or cities. No steroids, medicines, crash diets or water cutting. Never invent a study or a number. Never ask viewers to comment or share. Dangerous lifting is never shown as correct.`;
 const ASK = { gemini: askGemini, openrouter: askOpenRouter, groq: plain('groq', GQ, E.GROQ_MODEL || 'openai/gpt-oss-120b'),
   mistral: own('mistral', '@cf/mistralai/mistral-small-3.1-24b-instruct'),   // Cloudflare's copy: Mistral's own API is no longer free
+  sambanova: plain('sambanova', E.SAMBANOVA_URL || 'https://api.sambanova.ai/v1', E.SAMBANOVA_MODEL || 'gpt-oss-120b'),
   cerebras: plain('cerebras', E.CEREBRAS_URL || 'https://api.cerebras.ai/v1', E.CEREBRAS_MODEL || 'gpt-oss-120b'),
   gemma: own('gemma', '@cf/google/gemma-4-26b-a4b-it', QUICK), glm: own('glm', '@cf/zai-org/glm-4.7-flash', QUICK), gptoss: own('gptoss', '@cf/openai/gpt-oss-20b', { reasoning_effort: 'low' }),
   llama: own('llama', '@cf/meta/llama-4-scout-17b-16e-instruct'), qwen: own('qwen', '@cf/qwen/qwen3.8-27b', QUICK) };
@@ -185,26 +187,50 @@ async function wake(type, n) {
   say(CAPTAIN, 'free', `I need ${[...new Set(pick.slice(0, 2))].map(call).join(' and ')}! I make the first lines. Job: ${type.split(':')[0]}. ${word}`);
   return pick;
 }
+// real studies from PubMed (free, no key). Only what PubMed returns is kept, so a helper cannot invent a study.
+async function pubmed(words) {
+  const base = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/', get = u => fetch(base + u, { signal: AbortSignal.timeout(15000), headers: { 'user-agent': 'mudareb-free-helpers' } });
+  const ids = (await (await get('esearch.fcgi?db=pubmed&retmode=json&retmax=4&sort=relevance&term=' + encodeURIComponent(words))).json()).esearchresult?.idlist?.filter(x => /^\d+$/.test(x)) || [];
+  if (!ids.length) return [];
+  const [sum, text] = await Promise.all([get('esummary.fcgi?db=pubmed&retmode=json&id=' + ids).then(x => x.json()), get('efetch.fcgi?db=pubmed&rettype=abstract&retmode=xml&id=' + ids).then(x => x.text())]);
+  const abs = {}; for (const a of text.split('<PubmedArticle>').slice(1)) { const id = a.match(/<PMID[^>]*>(\d+)/)?.[1]; if (id) abs[id] = cut([...a.matchAll(/<AbstractText[^>]*>([\s\S]*?)<\/AbstractText>/g)].map(m => m[1].replace(/<[^>]+>/g, '')).join(' '), 1800); }
+  return ids.map(id => ({ id, title: cut(sum.result?.[id]?.title, 160), where: cut(`${sum.result?.[id]?.source || ''} ${(sum.result?.[id]?.pubdate || '').slice(0, 4)}`, 60), abs: abs[id] || '' })).filter(x => x.title);
+}
+const KIT = 'silver hero, his red friend; lat pulldown, hip machine, bench, barbell, dumbbells, kettlebell, pull-up bar, treadmill, smith machine, shoulder press machine, phone, food table, scale; cameras front, back, side, close-up; a working muscle can glow red';
 // prepares one idea for the paid team, so that Claude only has to check and finish it
 async function prepare(x) {
-  const about = line(x, 0) + '\nClaim to check: ' + x.check;
-  try {
-    const [k, [v]] = await give('plan', `${RULES}\nYou help the director and the editor. Plan this idea as one 50 second video, and write a first script in simple English with short spoken sentences.\n${about}\nThe video ends with one feature of the Mudareb app that fits. Choose only from: ${APP}.\nAdd no studies and no numbers. Reply with a JSON array holding one object: [{"plan":"5 steps in one line, like: 0-3 s hook ... | 3-8 s joke ... | 8-38 s ... | 38-42 s answer ... | 42-50 s app","script":"max 90 words","app":"the one feature"}]`);
-    if (v?.plan) { x.plan = cut(v.plan, 600); x.script = cut(v.script, 700); x.app = cut(v.app, 80); say(k, 'director', `I made a plan for "${x.title}", second by second.`); if (v.script) say(k, 'editor', 'I wrote a first script for you. Please check it and make it Kurdish.'); }
-  } catch { /* the idea is good without it */ }
-  try {
-    const [k, [v]] = await give('facts', `${RULES}\nYou help the scientist.\n${about}\nReply with a JSON array holding one object: [{"search":"3 to 6 English words to find research about the claim on PubMed","doubt":"what could be wrong in the claim, max 20 words"}]`);
-    if (v?.search) { x.search = cut(v.search, 90); x.doubt = cut(v.doubt, 160); say(k, 'science', `Please check: ${cut(x.check, 80)} Search: ${x.search}`); }
-  } catch { /* the idea is good without it */ }
-  try {
-    const [k, [v]] = await give('caption', `${RULES}\nYou help the person who posts the video.\n${about}\nReply with a JSON array holding one object: [{"caption":"one short funny line in simple English, without asking for anything","tags":"5 hashtags about the real topic, with spaces between them"}]`);
-    if (v?.caption) { x.caption = cut(v.caption, 160); x.tags = cut(Array.isArray(v.tags) ? v.tags.join(' ') : v.tags, 140); say(k, 'poster', `A caption idea for you: "${cut(v.caption, 110)}"`); }
-  } catch { /* the idea is good without it */ }
-  x.tried = true;
+  const about = [x.title, x.hook, x.picture, x.joke, x.why].filter(Boolean).join(' | ') + (x.check ? '\nClaim to check: ' + x.check : '');
+  await Promise.all([(async () => {
+    const [k, [v]] = await give('plan', `${RULES}\nYou help the director, the editor and the person who makes the shots in Blender. Read this idea, fix what is weak, plan it as one 50 second video, and write a first script in simple English with short spoken sentences.\n${about}\nThe video ends with one feature of the Mudareb app that fits. Choose only from: ${APP}.\nFor the shots use only: ${KIT}.\nAdd no studies and no numbers. Reply with a JSON array holding one object: [{"better":"what you fixed in the idea, max 20 words","plan":"5 steps in one line, like: 0-3 s hook ... | 3-8 s joke ... | 8-38 s ... | 38-42 s answer ... | 42-50 s app","script":"max 90 words","shots":"4 to 6 Blender shots in one line with | between them: camera, what the hero does, equipment, seconds","app":"the one feature"}]`);
+    if (v?.plan) { x.better = cut(v.better, 160); x.plan = cut(v.plan, 600); x.script = cut(v.script, 700); x.shots = cut(Array.isArray(v.shots) ? v.shots.join(' | ') : v.shots, 600); x.app = cut(v.app, 80); say(k, 'director', `I made a plan for "${cut(x.title, 60)}", second by second.`); if (v.script) say(k, 'editor', `I wrote a first script${x.shots ? ' and the list of Blender shots' : ''} for you.`); }
+  })(), (async () => {
+    const [k, [v]] = await give('facts', `${RULES}\nYou help the scientist.\n${about}\nReply with a JSON array holding one object: [{"claim":"the one claim to check, max 20 words","search":"3 to 5 English words that find research about it on PubMed","doubt":"what could be wrong in the claim, max 20 words"}]`);
+    if (!v?.search) return;
+    x.check = x.check || cut(v.claim, 150); x.search = cut(v.search, 90); x.doubt = cut(v.doubt, 160);
+    const found = await pubmed(x.search).catch(() => []);
+    if (!found.length) return say(k, 'science', `Please check: ${cut(x.check || x.title, 80)}. Search: ${x.search}`);
+    let notes = [];
+    try { notes = (await give('facts', `Read these study summaries. Claim: ${x.check}\n${found.map(f => `PMID ${f.id}: ${f.title}\n${f.abs || 'no summary'}`).join('\n\n')}\nFor each study that is really about the claim, say in simple words what it found. Use only what is written there. Leave out the others. Reply with a JSON array only: [{"pmid":"123","finding":"max 30 words","fits":"supports, against or unclear"}]`))[1]; } catch { /* the titles are still useful */ }
+    x.studies = found.map(f => ({ ...f, n: notes.find(y => String(y?.pmid) === f.id) })).filter(f => !notes.length || f.n).slice(0, 3).map(f => `PMID ${f.id}, ${f.title} (${f.where})${f.n ? ` ${cut(f.n.fits, 12)}: ${cut(f.n.finding, 220)}` : ''}`);
+    say(k, 'science', x.studies.length ? `I found ${x.studies.length} real ${x.studies.length > 1 ? 'studies' : 'study'} on PubMed for "${cut(x.title, 50)}". Please open and check.` : `No good study yet for: ${cut(x.check, 90)}`);
+  })(), (async () => {
+    const [k, [v]] = await give('caption', `${RULES}\nYou help the person who posts the video.\n${about}\nReply with a JSON array holding one object: [{"caption":"the description under the video: one short funny line in simple English, without asking for anything","tags":"5 hashtags about the real topic, with spaces between them"}]`);
+    if (v?.caption) { x.caption = cut(v.caption, 160); x.tags = cut(Array.isArray(v.tags) ? v.tags.join(' ') : v.tags, 140); say(k, 'poster', `A description for you: "${cut(v.caption, 110)}"`); }
+  })()].map(p => p.catch(() => { /* the idea is good without this part */ })));
+  x.tried = (x.tried || 0) + 1;
+}
+const PARTS = ['better', 'plan', 'script', 'shots', 'app', 'check', 'search', 'doubt', 'studies', 'caption', 'tags'];
+const done = x => !!(x.plan && x.caption && x.search), open = x => !done(x) && (x.tried || 0) < 3;
+// ideas that already wait in his room: the page sends their titles, the helpers prepare them, the page puts the result back
+function takeRoom(text) {
+  let L; try { L = JSON.parse(text); } catch { return 'not readable'; }
+  const old = new Map((box.room || []).map(x => [x.id, x]));
+  box.room = (Array.isArray(L) ? L : []).filter(x => x?.id && x.title).slice(0, 30).map(x => old.get(cut(x.id, 60)) || { id: cut(x.id, 60), title: cut(x.title, 160), why: cut(x.why, 400) });
+  return `${box.room.length} ideas from the room, ${box.room.filter(done).length} ready`;
 }
 // the second half of the day: no new ideas, but help for the others
 async function helpOthers() {
-  const x = box.ideas.find(i => !i.given && !i.tried); if (!x || !free().length) { box.log = 'nothing to prepare'; return; }
+  const x = (box.room || []).find(open) || box.ideas.find(i => !i.given && open(i)); if (!x || !free().length) { box.log = 'nothing to prepare'; return; }
   await prepare(x); box.log = 'prepared ' + x.title;
 }
 // why is a video weak? Number 1 reads what the manager writes about it (never names or account numbers) and gives a lesson; the writers read the last lessons.
@@ -248,7 +274,7 @@ async function hourly(now) {
       L = L.map((x, i) => better[i]?.title ? { ...x, ...tidy(better[i], type), check: x.check || cut(better[i].check, 150) } : x);
     } catch { say(who, 'free', 'I was too slow, so we keep the first version.'); }
     await prepare(L[0]);
-    for (const x of box.ideas) if (x.given) for (const f of ['plan', 'script', 'search', 'doubt', 'caption', 'tags']) delete x[f];   // keep the memory small
+    for (const x of box.ideas) if (x.given) for (const f of PARTS) if (f !== 'check') delete x[f];   // keep the memory small
     box.ideas = [...L.map(x => ({ ...x, at: Date.now() })), ...box.ideas].sort((a, b) => (a.given ? 1 : 0) - (b.given ? 1 : 0) || b.score - a.score).slice(0, 45);
     box.log = `${L.length} new, ${type.split(':')[0]}`;
     say(CAPTAIN, 'manager', `${box.ideas.filter(x => !x.given).length} ideas are ready for you. The newest best one is "${L[0].title}", ${L[0].score} of 10.`);
@@ -257,13 +283,14 @@ async function hourly(now) {
 // for the rooms page: who sleeps, who works, what they said. No model call.
 const news = async () => JSON.stringify({
   helpers: Object.entries(team).filter(([, h]) => h.key()).map(([k, h]) => { const up = awake(h); return { id: k, n: h.n, name: h.name, state: h.busy ? 'working' : up ? 'ready' : 'limit', until: up ? 0 : h.until, used: h.used, cap: h.cap || DAY_CAP }; }),
-  chat: (box.chat || []).slice(-40), ideas: box.ideas.filter(x => !x.given).slice(0, 10).map(({ type, title, hook, by, score, plan }) => ({ type, title, hook, by, score, ready: !!plan })), waiting: box.ideas.filter(x => !x.given).length, round: box.round,
+  chat: (box.chat || []).slice(-40), ideas: box.ideas.filter(x => !x.given).slice(0, 10).map(({ type, title, hook, by, score, plan }) => ({ type, title, hook, by, score, ready: !!plan })),
+  room: (box.room || []).map(x => x.id), packs: (box.room || []).filter(x => done(x) || x.tried > 2 && x.plan).slice(0, 12).map(x => ({ id: x.id, ...Object.fromEntries(PARTS.filter(f => x[f]?.length).map(f => [f, x[f]])) })), waiting: box.ideas.filter(x => !x.given).length, round: box.round,
 });
 async function savedIdeas({ count = 5, avoid = '' }) {
   if (avoid) box.avoid = String(avoid).slice(0, 3000);
   const L = box.ideas.filter(x => !x.given).slice(0, Math.max(1, Math.min(10, +count || 5)));
   for (const x of L) x.given = true;
-  return (L.map((x, i) => `${i + 1}. [${x.type}] ${x.title} (${x.score}, ${x.by}, Number ${team[x.by]?.n || '?'})\nHook: ${x.hook}\nPicture: ${x.picture}\nJoke: ${x.joke}\nCheck: ${x.check}${['plan', 'script', 'app', 'search', 'doubt', 'caption', 'tags'].filter(f => x[f]).map(f => `\n${f[0].toUpperCase() + f.slice(1)}: ${x[f]}`).join('')}`).join('\n\n') || 'Nothing saved yet. The team works every hour.') + `\n\n${box.ideas.filter(x => !x.given).length} more saved. Rounds: ${box.round}. Last round: ${box.log || 'none yet'}`;
+  return (L.map((x, i) => `${i + 1}. [${x.type}] ${x.title} (${x.score}, ${x.by}, Number ${team[x.by]?.n || '?'})\nHook: ${x.hook}\nPicture: ${x.picture}\nJoke: ${x.joke}\nCheck: ${x.check}${PARTS.filter(f => f !== 'check' && x[f]?.length).map(f => `\n${f[0].toUpperCase() + f.slice(1)}: ${[].concat(x[f]).join(' || ')}`).join('')}`).join('\n\n') || 'Nothing saved yet. The team works every hour.') + `\n\n${box.ideas.filter(x => !x.given).length} more saved. Rounds: ${box.round}. Last round: ${box.log || 'none yet'}`;
 }
 const RO = { readOnlyHint: true, openWorldHint: true };
 const TOOLS = [
@@ -302,6 +329,11 @@ export class Team extends DurableObject {
     const other = { 'page:news': 'team_news', 'page:start': 'start_job', 'page:saved': 'saved_ideas' }[m?.params?.name === 'ask_helper' && m.params.arguments?.job];
     if (other) m.params = { name: other, arguments: {} };
     const j = m?.params?.name === 'ask_helper' && String(m.params.arguments?.job || '');
+    if (j && j.startsWith('page:room ')) {
+      const text = takeRoom(j.slice(10)); await this.save();
+      if (box.room.some(open)) this.ctx.waitUntil(this.help());
+      return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } };
+    }
     if (j && /^review:/i.test(j)) m.params = { name: 'review_video', arguments: { about: j.slice(7) } };
     if (m?.method === 'tools/call' && m.params?.name === 'start_job') {
       const wait = (this.last || 0) + 90000 - Date.now(), text = this.on ? 'They are already working.' : wait > 0 ? 'They just finished. Try again in a minute.' : 'Number 1 is waking the team up.';
@@ -313,7 +345,8 @@ export class Team extends DurableObject {
     return r;
   }
   async job(now) { if (this.on) return; this.on = true; try { await hourly(now); } finally { this.on = false; this.last = Date.now(); await this.save(); } }
-  async hour() { await this.job(); }
+  async hour() { await this.job(); await this.help(); }
+  async help() { if (this.on) return; this.on = true; try { await helpOthers(); } finally { this.on = false; this.last = Date.now(); await this.save(); } }
   save() { return this.ctx.storage.put({ box, team: Object.fromEntries(Object.entries(team).map(([k, h]) => [k, { until: h.until, why: h.why, used: h.used, day: h.day, last: h.last || 0 }])) }); }
 }
 export default {
