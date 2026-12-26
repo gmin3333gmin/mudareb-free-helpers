@@ -451,6 +451,12 @@ export class Team extends DurableObject {
     }
     if (j === 'voice:list' || j && j.startsWith('voice:get ')) return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: j === 'voice:list' ? voiceList() : await getVoice(j.slice(10).trim(), this.ctx.storage) }] } };
     if (j === 'page:find') { const wait = (this.looked || 0) + 6e5 - Date.now(); let text = 'He looked a few minutes ago.'; if (wait <= 0) { this.looked = Date.now(); text = await finder().catch(e => cut(e.message, 100)); await this.save(); } return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } }; }
+    if (j === 'page:samba') {
+      const H = { authorization: 'Bearer ' + clean(E.SAMBANOVA_API_KEY), 'content-type': 'application/json' }, B = 'https://api.sambanova.ai/v1'; let out = '';
+      try { const ids = ((await (await fetch(B + '/models', { headers: H, signal: AbortSignal.timeout(20000) })).json()).data || []).map(x => x.id).filter(x => !/embed|whisper|e5|audio/i.test(x)).slice(0, 12);
+        out = (await Promise.all(ids.map(async model => { try { const q = await fetch(B + '/chat/completions', { method: 'POST', headers: H, body: JSON.stringify({ model, max_tokens: 200, messages: [{ role: 'user', content: 'Say only: READY' }] }), signal: AbortSignal.timeout(40000) }); return `${model}: ${q.status} ${cut(await q.text(), 160)}`; } catch { return model + ': no answer'; } }))).join('\n') || 'no models listed'; } catch (e) { out = 'no list: ' + cut(e.message, 80); }
+      return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: out }] } };
+    }
     if (j === 'page:check') { const text = await checkAll(this.ctx.storage); await this.save(); return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } }; }
     if (j && /^review:/i.test(j)) m.params = { name: 'review_video', arguments: { about: j.slice(7) } };
     if (m?.method === 'tools/call' && m.params?.name === 'start_job') {
