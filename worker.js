@@ -240,6 +240,7 @@ async function prepare(x) {
     if (v?.caption) { x.caption = cut(v.caption, 160); x.tags = cut(Array.isArray(v.tags) ? v.tags.join(' ') : v.tags, 140); say(k, 'poster', `A description for you: "${cut(v.caption, 110)}"`); }
   })()].map(p => p.catch(() => { /* the idea is good without this part */ })));
   x.tried = (x.tried || 0) + 1;
+  if (x.id && x.plan && x.script) box.toFilm = [...(box.toFilm || []).filter(y => y.id !== x.id), { id: x.id, title: x.title, script: x.script }].slice(-25);
 }
 const PARTS = ['better', 'plan', 'script', 'shots', 'app', 'check', 'search', 'doubt', 'studies', 'caption', 'tags'];
 const done = x => !!(x.plan && x.caption && x.search), open = x => !done(x) && (x.tried || 0) < 3;
@@ -306,7 +307,7 @@ async function hourly(now) {
 const news = async () => JSON.stringify({
   helpers: Object.entries(team).filter(([, h]) => h.key()).map(([k, h]) => { const up = awake(h); return { id: k, n: h.n, name: h.name, state: h.busy ? 'working' : up ? 'ready' : 'limit', until: up ? 0 : h.until, used: h.used, cap: h.cap || DAY_CAP }; }),
   chat: (box.chat || []).slice(-40), ideas: box.ideas.filter(x => !x.given).slice(0, 10).map(({ type, title, hook, by, score, plan }) => ({ type, title, hook, by, score, ready: !!plan })),
-  room: (box.room || []).map(x => x.id), packs: (box.room || []).filter(x => done(x) || x.tried > 2 && x.plan).slice(0, 12).map(x => ({ id: x.id, ...Object.fromEntries(PARTS.filter(f => x[f]?.length).map(f => [f, x[f]])) })), waiting: box.ideas.filter(x => !x.given).length, round: box.round, study: box.study || '', finds: (box.finds || []).slice(0, 10), found: box.found || '', ways: (box.ways || []).slice(0, 8), voice: { ready: !!E.ELEVENLABS_API_KEY, used: box.voiceDay === today() ? box.voiceUsed || 0 : 0, cap: VOICE_DAY, shelf: shelf().slice(-10).map(({ id, title, state }) => ({ id, title, state })) }, log: box.log,
+  room: (box.room || []).map(x => x.id), packs: (box.room || []).filter(x => done(x) || x.tried > 2 && x.plan).slice(0, 12).map(x => ({ id: x.id, ...Object.fromEntries(PARTS.filter(f => x[f]?.length).map(f => [f, x[f]])) })), waiting: box.ideas.filter(x => !x.given).length, round: box.round, study: box.study || '', films: films().slice(-6).map(({ id, title, used }) => ({ id, title, used })), minutes: box.minutes || 0, finds: (box.finds || []).slice(0, 10), found: box.found || '', ways: (box.ways || []).slice(0, 8), voice: { ready: !!E.ELEVENLABS_API_KEY, used: box.voiceDay === today() ? box.voiceUsed || 0 : 0, cap: VOICE_DAY, shelf: shelf().slice(-10).map(({ id, title, state }) => ({ id, title, state })) }, log: box.log,
 });
 async function savedIdeas({ count = 5, avoid = '' }) {
   if (avoid) box.avoid = String(avoid).slice(0, 3000);
@@ -337,6 +338,38 @@ async function makeVoice({ text = '', who = 'main' }, store) {
   say('voice', 'editor', `The voice is ready: ${text.length} letters, ${words.length} words with their times.`);
   return out;
 }
+// ---- the video factory: his private GitHub project makes the Blender shots. It proves who it is with GitHub's own signed ticket, so no key is stored there.
+const FACTORY = 'gmin3333gmin/mudareb-video-factory', ISS = 'https://token.actions.githubusercontent.com';
+let jwks = { at: 0, keys: [] };
+async function ticket(t) {
+  const [h, p, g] = String(t || '').split('.'); if (!g) return false;
+  const J = x => JSON.parse(Buffer.from(x, 'base64url').toString()), H = J(h), P = J(p), now = Date.now() / 1000;
+  if (H.alg !== 'RS256' || P.iss !== ISS || P.aud !== 'mudareb-free-helpers' || P.repository !== FACTORY || P.ref !== 'refs/heads/main' || !(P.exp > now) || P.nbf > now + 60) return false;
+  if (Date.now() - jwks.at > 36e5 || !jwks.keys.some(k => k.kid === H.kid)) jwks = { at: Date.now(), keys: (await (await fetch(ISS + '/.well-known/jwks', { signal: AbortSignal.timeout(15000) })).json()).keys || [] };
+  const k = jwks.keys.find(x => x.kid === H.kid); if (!k) return false;
+  const key = await crypto.subtle.importKey('jwk', { kty: k.kty, n: k.n, e: k.e }, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  return crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, Buffer.from(g, 'base64url'), Buffer.from(h + '.' + p));
+}
+const films = () => box.films || (box.films = []);
+async function factory(d) {
+  if (d.op === 'next') {
+    if (films().filter(f => !f.used).length >= 3) return { stop: '3 videos already wait to be finished' };
+    const x = (box.toFilm || []).find(y => !films().some(f => f.id === y.id)); return x ? { id: x.id, title: x.title, script: x.script } : { stop: 'no idea is ready' };
+  }
+  if (d.op === 'ask') {
+    const on = free(), order = [...['openrouter', 'qwenfast', 'zai', 'groq', 'glm'].filter(k => on.includes(k)), ...on].filter((k, i, a) => a.indexOf(k) === i).slice(0, 5);
+    for (const k of order) try { const t = String(await doing(k, () => ASK[k](cut2(d.job, 12000), { long: true }))).replace(/<think>[\s\S]*?<\/think>/g, ''); if (/"move"/.test(t)) return { by: k, text: t.slice(0, 9000) }; } catch { /* the next one tries */ }
+    return { by: 'nobody', text: '' };
+  }
+  if (d.op === 'done') {
+    box.films = [...films().filter(f => f.id !== d.id), { id: cut(d.id, 60), title: cut(d.title, 90), at: Date.now(), used: false }].slice(-60); box.minutes = +d.minutes || 0;
+    say(CAPTAIN, 'editor', `GitHub made the shots for "${cut(d.title, 60)}": ${+d.shots || 0} shots, ${+d.new || 0} of them new. ${+d.minutes || 0} of 2000 free minutes used.${d.missing?.length ? ' Some are missing!' : ''}`); return { ok: true };
+  }
+  if (d.op === 'fail') { say(CAPTAIN, 'manager', `The video factory needs help: ${cut(d.note, 120)}`); return { ok: true }; }
+  return { error: 'unknown' };
+}
+const cut2 = (s, n) => String(s ?? '').slice(0, n);
+const filmList = () => films().slice(-12).map(f => `${f.id}: ${f.title}, ${f.used ? 'used' : 'shots ready, waits to be finished'}`).join('\n') || 'No video from the factory yet.';
 // the shelf of ElevenLabs: scripts that the manager approved wait here, and he takes them one after the other
 // ---- the finder: once a day he looks on GitHub and Hugging Face for free tools that save Claude's work. He only reports; nothing is ever installed from here.
 const LOOK = [['claude skill video', 'sorani speech'], ['blender python render automation', 'kurdish sorani'], ['word level captions video ffmpeg', 'sorani translation'], ['short video generator open source', 'central kurdish'], ['blender character animation python', 'text to speech kurdish'], ['whisper word timestamps', 'exercise motion'], ['programmatic video editing', 'motion capture bvh']];
@@ -459,6 +492,7 @@ export class Team extends DurableObject {
       if (box.room.some(open)) this.ctx.waitUntil(this.help());
       return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } };
     }
+    if (j === 'film:list' || j && j.startsWith('film:used ')) { if (j !== 'film:list') { const f = films().find(y => y.id === j.slice(10).trim()); if (f) f.used = true; await this.save(); } return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: filmList() }] } }; }
     if (j === 'voice:list' || j && j.startsWith('voice:get ')) return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: j === 'voice:list' ? voiceList() : await getVoice(j.slice(10).trim(), this.ctx.storage) }] } };
     if (j === 'page:find') { const wait = (this.looked || 0) + 6e5 - Date.now(); let text = 'He looked a few minutes ago.'; if (wait <= 0) { this.looked = Date.now(); text = await finder().catch(e => cut(e.message, 100)); await this.save(); } return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } }; }
     if (j === 'page:check') { const text = await checkAll(this.ctx.storage); await this.save(); return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } }; }
@@ -483,6 +517,7 @@ export class Team extends DurableObject {
     await this.talk(); await this.job(); await this.help(); await this.talk(); }
   async talk() { if (this.speaking) return; this.speaking = true; try { await speak(this.ctx.storage, () => this.save()); } finally { this.speaking = false; } }
   async help() { if (this.on) return; this.on = true; try { await helpOthers(); } finally { this.on = false; this.last = Date.now(); await this.save(); } }
+  async film(d) { const a = await factory(d); await this.save(); return a; }
   save() { return this.ctx.storage.put({ box, team: Object.fromEntries(Object.entries(team).map(([k, h]) => [k, { until: h.until, why: h.why, used: h.used, day: h.day, last: h.last || 0 }])) }); }
 }
 export default {
@@ -490,6 +525,13 @@ export default {
   async fetch(q, env) {
     const path = new URL(q.url).pathname;
     if (path === '/health') return send(200, { ok: true });
+    if (path === '/factory' && q.method === 'POST') {
+      let ok = false; try { ok = await ticket((q.headers.get('authorization') || '').slice(7)); } catch { /* not a real ticket */ }
+      if (!ok) return send(404, { error: 'not found' });
+      const t = await q.text(); if (t.length > 5e4) return send(413, { error: 'too big' });
+      let d; try { d = JSON.parse(t); } catch { return send(400, { error: 'bad' }); }
+      return send(200, await env.TEAM.get(env.TEAM.idFromName('mudareb')).film(d));
+    }
     let given = ''; try { given = decodeURIComponent(path.slice(5)); } catch { /* bad address */ }
     if (!E.SECRET_PATH || !path.startsWith('/mcp/') || !same(given, E.SECRET_PATH)) return send(404, { error: 'not found' });
     if (q.method !== 'POST') return send(405, { error: 'POST only' });
