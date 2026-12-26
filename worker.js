@@ -296,13 +296,35 @@ async function hourly(now) {
 const news = async () => JSON.stringify({
   helpers: Object.entries(team).filter(([, h]) => h.key()).map(([k, h]) => { const up = awake(h); return { id: k, n: h.n, name: h.name, state: h.busy ? 'working' : up ? 'ready' : 'limit', until: up ? 0 : h.until, used: h.used, cap: h.cap || DAY_CAP }; }),
   chat: (box.chat || []).slice(-40), ideas: box.ideas.filter(x => !x.given).slice(0, 10).map(({ type, title, hook, by, score, plan }) => ({ type, title, hook, by, score, ready: !!plan })),
-  room: (box.room || []).map(x => x.id), packs: (box.room || []).filter(x => done(x) || x.tried > 2 && x.plan).slice(0, 12).map(x => ({ id: x.id, ...Object.fromEntries(PARTS.filter(f => x[f]?.length).map(f => [f, x[f]])) })), waiting: box.ideas.filter(x => !x.given).length, round: box.round, study: box.study || '', log: box.log,
+  room: (box.room || []).map(x => x.id), packs: (box.room || []).filter(x => done(x) || x.tried > 2 && x.plan).slice(0, 12).map(x => ({ id: x.id, ...Object.fromEntries(PARTS.filter(f => x[f]?.length).map(f => [f, x[f]])) })), waiting: box.ideas.filter(x => !x.given).length, round: box.round, study: box.study || '', voice: { ready: !!E.ELEVENLABS_API_KEY, used: box.voiceDay === today() ? box.voiceUsed || 0 : 0, cap: VOICE_DAY }, log: box.log,
 });
 async function savedIdeas({ count = 5, avoid = '' }) {
   if (avoid) box.avoid = String(avoid).slice(0, 3000);
   const L = box.ideas.filter(x => !x.given).slice(0, Math.max(1, Math.min(10, +count || 5)));
   for (const x of L) x.given = true;
   return (L.map((x, i) => `${i + 1}. [${x.type}] ${x.title} (${x.score}, ${x.by}, Number ${team[x.by]?.n || '?'})\nHook: ${x.hook}\nPicture: ${x.picture}\nJoke: ${x.joke}\nCheck: ${x.check}${PARTS.filter(f => f !== 'check' && x[f]?.length).map(f => `\n${f[0].toUpperCase() + f.slice(1)}: ${[].concat(x[f]).join(' || ')}`).join('')}`).join('\n\n') || 'Nothing saved yet. The team works every hour.') + `\n\n${box.ideas.filter(x => !x.given).length} more saved. Rounds: ${box.round}. Last round: ${box.log || 'none yet'}`;
+}
+// ---- the voice, ElevenLabs. This uses his own monthly voice credits, so the free helpers can never start it by themselves:
+// only make_voice does, for a finished script that the manager approved. The same text is never paid twice.
+const VOICES = { main: 'ZknUl7FEyjJuJPcNn4HF', second: 'ecgHeHsfy6ixsIKFfCkt', third: 'brYbJdvmrCtNBI75CYf6' }, VOICE_DAY = 6;
+async function makeVoice({ text = '', who = 'main' }, store) {
+  text = String(text).trim(); const id = VOICES[who], key = E.ELEVENLABS_API_KEY;
+  if (!key) return 'No voice key yet: ELEVENLABS_API_KEY is missing in Cloudflare.';
+  if (!id) return 'who must be main, second or third';
+  if (text.length < 2 || text.length > 1300) return 'The script must have 2 to 1300 letters.';
+  const name = 'voice:' + createHash('sha256').update(id + '|' + text).digest('hex').slice(0, 24), old = await store.get(name);
+  if (old) return old;
+  if (box.voiceDay !== today()) { box.voiceDay = today(); box.voiceUsed = 0; }
+  if (box.voiceUsed >= VOICE_DAY) return `The limit of ${VOICE_DAY} voices a day is reached.`;
+  box.voiceUsed++; await store.put('box', box);
+  const q = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${id}/with-timestamps?output_format=mp3_44100_64`, { method: 'POST', headers: { 'xi-api-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ text, model_id: E.VOICE_MODEL || 'eleven_v4' }), signal: AbortSignal.timeout(120000) });
+  if (!q.ok) { const t = cut(await q.text(), 300); box.voiceUsed--; say('voice', 'manager', q.status === 401 ? 'My key does not work. Please look at it.' : 'I could not make this voice.'); return `ElevenLabs answered ${q.status}: ${t}. Do not repeat the call without looking at the reason.`; }
+  const v = await q.json(), a = v.alignment || v.normalized_alignment, words = [];
+  if (a?.characters) { let w = null; a.characters.forEach((c, i) => { if (/\s/.test(c)) { w = null; return; } if (!w) words.push(w = [ '', a.character_start_times_seconds[i], 0 ]); w[0] += c; w[2] = a.character_end_times_seconds[i]; }); }
+  const out = JSON.stringify({ letters: text.length, words, mp3_base64: v.audio_base64 });
+  if (out.length < 1.9e6) { await store.put(name, out); const all = [...(await store.list({ prefix: 'voice:' })).keys()]; for (const k of all.filter(k => k !== name).slice(0, Math.max(0, all.length - 8))) await store.delete(k); }
+  say('voice', 'editor', `The voice is ready: ${text.length} letters, ${words.length} words with their times.`);
+  return out;
 }
 const RO = { readOnlyHint: true, openWorldHint: true };
 const TOOLS = [
@@ -312,6 +334,7 @@ const TOOLS = [
   { name: 'best_ideas', annotations: RO, description: 'Free helpers (Gemini, Groq and free OpenRouter models, Chinese ones first) write video ideas and judge each other. Returns only the best few. Send no private data. Claims still need checking.', inputSchema: { type: 'object', properties: { topic: { type: 'string', description: 'Topic or video type' }, avoid: { type: 'string', description: 'Titles from the library, the bag and today, so nothing is repeated' }, count: { type: 'integer', minimum: 1, maximum: 6 } } } },
   { name: 'ask_helper', annotations: RO, description: 'Give one awake free helper a small writing job: hooks, jokes, captions, hashtags or a first draft. Send no private data.', inputSchema: { type: 'object', properties: { job: { type: 'string' }, who: { type: 'string', enum: Object.keys(team), description: 'Leave out to take the first one that is awake' } }, required: ['job'] } },
   { name: 'review_video', annotations: RO, description: 'Number 1 reads a description of a video (first 3 seconds, script, cuts, length, and in words how it did against our normal) and says why it is probably weak, what to change, better hooks and one lesson that the writers then use. Send no names and no account numbers.', inputSchema: { type: 'object', properties: { about: { type: 'string' } }, required: ['about'] } },
+  { name: 'make_voice', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }, description: 'Kurdish voice from his own ElevenLabs account. It uses his monthly voice credits: call it once, only for a finished script that the manager approved. Returns JSON with the time of every word and the MP3 as base64, so save the result to a file. The same text again costs nothing.', inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'The finished Kurdish script, at most 1300 letters' }, who: { type: 'string', enum: ['main', 'second', 'third'], description: 'main = Mohamad, second = Ameen, third = Km' } }, required: ['text'] } },
   { name: 'helpers_status', annotations: RO, description: 'Which free helpers are awake or asleep, and until when.', inputSchema: { type: 'object', properties: {} } },
 ];
 const RUN = { review_video: async a => review(a.about || ''),  start_job: async () => 'Started', saved_ideas: savedIdeas, team_news: news, best_ideas: bestIdeas, ask_helper: askHelper, helpers_status: async () => status() };
@@ -350,6 +373,11 @@ export class Team extends DurableObject {
     if (m?.method === 'tools/call' && m.params?.name === 'start_job') {
       const wait = (this.last || 0) + 90000 - Date.now(), text = this.on ? 'They are already working.' : wait > 0 ? 'They just finished. Try again in a minute.' : 'Number 1 is waking the team up.';
       if (!this.on && wait <= 0) this.ctx.waitUntil(this.job(true));
+      return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } };
+    }
+    if (m?.method === 'tools/call' && m.params?.name === 'make_voice') {
+      let text; try { text = await (this.voice = (this.voice || Promise.resolve()).catch(() => {}).then(() => makeVoice(m.params.arguments || {}, this.ctx.storage))); } catch { text = 'The voice service did not answer. Look in ElevenLabs before you try again, because the voice may have been made.'; }
+      await this.save();
       return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } };
     }
     const r = await rpc(m);
