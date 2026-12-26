@@ -335,7 +335,9 @@ async function betterWays() {
   const [k, V] = await give('hook', `${RULES}\nThe videos are made with Blender (saved shots that can be used again), a Kurdish voice, captions word by word, stickers and one app screen. A paid AI checks everything, and it should have less work.\n${box.learn?.length ? 'Lessons from our own videos: ' + box.learn.join(' ') + '\n' : ''}Already known, do not repeat: ${old || 'nothing'}\nGive 4 new, concrete ways that a small team can try this week: 2 new hook styles for the first 3 seconds, 1 way to look better, 1 way to give the paid AI less work. No numbers and no promises about views. Reply with a JSON array only: [{"kind":"hook, quality or credit","way":"what to do, max 22 words","example":"one example, max 16 words"}]`);
   const L = V.filter(v => v?.way && /hook|quality|credit/i.test(v.kind)).slice(0, 4).map(v => ({ kind: cut(v.kind, 10).toLowerCase(), way: cut(v.way, 180), example: cut(v.example, 140), at: Date.now() }));
   if (!L.length) return; box.ways = [...L, ...(box.ways || [])].slice(0, 16);
-  say('llama', 'director', `New ways to try. ${L[0].kind === 'hook' ? 'A hook: ' : ''}${L[0].way}`);
+  const h = L.find(w => w.kind === 'hook'), o = L.find(w => w.kind !== 'hook');
+  if (h) say('groq', 'director', `A new hook to try: ${h.way}`);
+  if (o) say('llama', 'manager', `A better way to try: ${o.way}`);
 }
 async function finder() { const text = await tools(); await betterWays().catch(() => {}); return text; }
 async function tools() {
