@@ -268,7 +268,7 @@ async function hourly(now) {
       throw new Error('my answer was not usable');
     };
     const old = [box.avoid, ...box.ideas.slice(0, 40).map(x => x.title)].filter(Boolean).join('; ').slice(0, 4000);
-    const [by, raw] = await ask(0, `${RULES}\nVideo type: ${type}\nAlready used, do not repeat: ${old || 'nothing'}\n${box.learn?.length ? 'Lessons from our own videos: ' + box.learn.join(' ') + '\n' : ''}Every idea needs one useful point for people who train. Think about what gym people laugh about and argue about. Write 6 different ideas. Reply with a JSON array only: ${SHAPE}`);
+    const [by, raw] = await ask(0, `${RULES}\nVideo type: ${type}\nAlready used, do not repeat: ${old || 'nothing'}\n${box.learn?.length ? 'Lessons from our own videos: ' + box.learn.join(' ') + '\n' : ''}Every idea needs one useful point for people who train. Think about what gym people laugh about and argue about. ${(box.ways || []).some(w => w.kind === 'hook') ? 'Hook styles you can try: ' + box.ways.filter(w => w.kind === 'hook').slice(0, 4).map(w => w.way).join(' ') + '\n' : ''}Write 6 different ideas. Reply with a JSON array only: ${SHAPE}`);
     let L = raw.filter(x => x?.title).slice(0, 6).map(x => ({ ...tidy(x, type), by }));
     if (!L.length) throw new Error('my answer was not usable');
     const [judge, votes] = await ask(1, `${RULES}\nBe a strict judge. Score each idea 1 to 10: a strong first 3 seconds, funny, useful, easy to show in 3D, new, and true. Reply with a JSON array only: [{"n":1,"score":7}]\n${L.map(line).join('\n')}`);
@@ -295,7 +295,7 @@ async function hourly(now) {
 const news = async () => JSON.stringify({
   helpers: Object.entries(team).filter(([, h]) => h.key()).map(([k, h]) => { const up = awake(h); return { id: k, n: h.n, name: h.name, state: h.busy ? 'working' : up ? 'ready' : 'limit', until: up ? 0 : h.until, used: h.used, cap: h.cap || DAY_CAP }; }),
   chat: (box.chat || []).slice(-40), ideas: box.ideas.filter(x => !x.given).slice(0, 10).map(({ type, title, hook, by, score, plan }) => ({ type, title, hook, by, score, ready: !!plan })),
-  room: (box.room || []).map(x => x.id), packs: (box.room || []).filter(x => done(x) || x.tried > 2 && x.plan).slice(0, 12).map(x => ({ id: x.id, ...Object.fromEntries(PARTS.filter(f => x[f]?.length).map(f => [f, x[f]])) })), waiting: box.ideas.filter(x => !x.given).length, round: box.round, study: box.study || '', finds: (box.finds || []).slice(0, 10), found: box.found || '', voice: { ready: !!E.ELEVENLABS_API_KEY, used: box.voiceDay === today() ? box.voiceUsed || 0 : 0, cap: VOICE_DAY, shelf: shelf().slice(-10).map(({ id, title, state }) => ({ id, title, state })) }, log: box.log,
+  room: (box.room || []).map(x => x.id), packs: (box.room || []).filter(x => done(x) || x.tried > 2 && x.plan).slice(0, 12).map(x => ({ id: x.id, ...Object.fromEntries(PARTS.filter(f => x[f]?.length).map(f => [f, x[f]])) })), waiting: box.ideas.filter(x => !x.given).length, round: box.round, study: box.study || '', finds: (box.finds || []).slice(0, 10), found: box.found || '', ways: (box.ways || []).slice(0, 8), voice: { ready: !!E.ELEVENLABS_API_KEY, used: box.voiceDay === today() ? box.voiceUsed || 0 : 0, cap: VOICE_DAY, shelf: shelf().slice(-10).map(({ id, title, state }) => ({ id, title, state })) }, log: box.log,
 });
 async function savedIdeas({ count = 5, avoid = '' }) {
   if (avoid) box.avoid = String(avoid).slice(0, 3000);
@@ -329,7 +329,16 @@ async function makeVoice({ text = '', who = 'main' }, store) {
 // the shelf of ElevenLabs: scripts that the manager approved wait here, and he takes them one after the other
 // ---- the finder: once a day he looks on GitHub and Hugging Face for free tools that save Claude's work. He only reports; nothing is ever installed from here.
 const LOOK = [['claude skill video', 'sorani speech'], ['blender python render automation', 'kurdish sorani'], ['word level captions video ffmpeg', 'sorani translation'], ['short video generator open source', 'central kurdish'], ['blender character animation python', 'text to speech kurdish'], ['whisper word timestamps', 'exercise motion'], ['programmatic video editing', 'motion capture bvh']];
-async function finder() {
+// his second job: better ways of working. These are ideas to try, not facts. The writers get the hook styles.
+async function betterWays() {
+  const old = (box.ways || []).slice(0, 12).map(w => w.way).join('; ');
+  const [k, V] = await give('hook', `${RULES}\nThe videos are made with Blender (saved shots that can be used again), a Kurdish voice, captions word by word, stickers and one app screen. A paid AI checks everything, and it should have less work.\n${box.learn?.length ? 'Lessons from our own videos: ' + box.learn.join(' ') + '\n' : ''}Already known, do not repeat: ${old || 'nothing'}\nGive 4 new, concrete ways that a small team can try this week: 2 new hook styles for the first 3 seconds, 1 way to look better, 1 way to give the paid AI less work. No numbers and no promises about views. Reply with a JSON array only: [{"kind":"hook, quality or credit","way":"what to do, max 22 words","example":"one example, max 16 words"}]`);
+  const L = V.filter(v => v?.way && /hook|quality|credit/i.test(v.kind)).slice(0, 4).map(v => ({ kind: cut(v.kind, 10).toLowerCase(), way: cut(v.way, 180), example: cut(v.example, 140), at: Date.now() }));
+  if (!L.length) return; box.ways = [...L, ...(box.ways || [])].slice(0, 16);
+  say('llama', 'director', `New ways to try. ${L[0].kind === 'hook' ? 'A hook: ' : ''}${L[0].way}`);
+}
+async function finder() { const text = await tools(); await betterWays().catch(() => {}); return text; }
+async function tools() {
   const [g, f] = LOOK[(box.look = (box.look ?? -1) + 1) % LOOK.length], seen = new Set((box.seen || [])), notes = [];
   const get = async u => { const a = await fetch(u, { headers: { 'user-agent': 'mudareb-free-helpers', accept: 'application/json' }, signal: AbortSignal.timeout(20000) }); if (!a.ok) throw new Error('answer ' + a.status); return a.json(); };
   const [a, b] = await Promise.all([
