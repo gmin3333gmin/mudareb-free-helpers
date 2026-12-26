@@ -79,8 +79,8 @@ async function askOpenRouter(prompt, o = {}) {
   return j.choices?.[0]?.message?.content || '';
 }
 // helpers that speak the same language as OpenAI: name in team, address, model
-const plain = (k, url, model) => async (prompt, o = {}) => {
-  const j = await post(team[k], url + '/chat/completions', { authorization: 'Bearer ' + team[k].key() }, { model, messages: [{ role: 'user', content: prompt }], temperature: 1 }, o.long);
+const plain = (k, url, model, extra = {}) => async (prompt, o = {}) => {
+  const j = await post(team[k], url + '/chat/completions', { authorization: 'Bearer ' + team[k].key() }, { model, messages: [{ role: 'user', content: prompt }], temperature: 1, ...extra }, o.long);
   return j.choices?.[0]?.message?.content || '';
 };
 const QUICK = { chat_template_kwargs: { enable_thinking: false } };
@@ -111,8 +111,8 @@ const RULES = `You help Mudareb, a Kurdish gym app, make 45 to 65 second funny 3
 Rules: no insults about bodies, people, religion or cities. No steroids, medicines, crash diets or water cutting. Never invent a study or a number. Never ask viewers to comment or share. Dangerous lifting is never shown as correct.`;
 const ASK = { gemini: askGemini, openrouter: askOpenRouter, groq: plain('groq', GQ, E.GROQ_MODEL || 'openai/gpt-oss-120b'),
   mistral: own('mistral', '@cf/mistralai/mistral-small-3.1-24b-instruct'),   // Cloudflare's copy: Mistral's own API is no longer free
-  zai: plain('zai', 'https://api.z.ai/api/paas/v4', 'glm-4.7-flash'),   // only the free model is named, so this cannot spend money
-  qwenfast: plain('qwenfast', GQ, 'qwen/qwen3.8-27b'),   // same key as Number 1, another free model
+  zai: plain('zai', 'https://api.z.ai/api/paas/v4', 'glm-4.7-flash', { max_tokens: 3000, thinking: { type: 'disabled' } }),   // only the free model is named, so this cannot spend money
+  qwenfast: plain('qwenfast', GQ, 'qwen/qwen3.8-27b', { max_tokens: 2500, reasoning_effort: 'none' }),   // same key as Number 1, another free model
   cerebras: plain('cerebras', E.CEREBRAS_URL || 'https://api.cerebras.ai/v1', E.CEREBRAS_MODEL || 'gpt-oss-120b'),
   gemma: own('gemma', '@cf/google/gemma-4-26b-a4b-it', QUICK), glm: own('glm', '@cf/zai-org/glm-4.7-flash', QUICK), gptoss: own('gptoss', '@cf/openai/gpt-oss-20b', { reasoning_effort: 'low' }),
   llama: own('llama', '@cf/meta/llama-4-scout-17b-16e-instruct'), qwen: own('qwen', '@cf/qwen/qwen3.8-27b', QUICK) };
@@ -163,7 +163,7 @@ let box = { round: 0, avoid: '', ideas: [], log: '' };
 const tidy = (x, type) => ({ type: type.split(':')[0], title: cut(x.title, 90), hook: cut(x.hook, 130), picture: cut(x.picture, 170), joke: cut(x.joke, 130), check: cut(x.check, 150) });
 const line = (x, i) => `${i + 1}. ${x.title} | ${x.hook} | ${x.picture} | ${x.joke}`;
 // Who gets which job first. The big model of Number 1 writes hooks and judges videos; the next one takes over when somebody is at the limit.
-const BEST = { hook: ['groq', 'openrouter', 'gptoss'], review: ['groq', 'openrouter', 'gptoss'], plan: ['qwenfast', 'openrouter', 'groq', 'gemma', 'glm'], facts: ['gptoss', 'qwenfast', 'openrouter', 'gemma', 'qwen'], caption: ['mistral', 'openrouter', 'llama', 'gemma'] };
+const BEST = { hook: ['groq', 'openrouter', 'gptoss'], review: ['groq', 'openrouter', 'gptoss'], plan: ['zai', 'qwenfast', 'openrouter', 'groq', 'gemma', 'glm'], facts: ['gptoss', 'qwenfast', 'openrouter', 'gemma', 'qwen'], caption: ['mistral', 'zai', 'openrouter', 'llama', 'gemma'] };
 const best = job => { const on = free(); return [...BEST[job].filter(k => on.includes(k)), ...on][0]; };
 const give = async (job, p) => {
   const on = free(), order = [...BEST[job].filter(k => on.includes(k)), ...on.filter(k => !BEST[job].includes(k))].slice(0, 3);
