@@ -158,7 +158,7 @@ let box = { round: 0, avoid: '', ideas: [], log: '' };
 const tidy = (x, type) => ({ type: type.split(':')[0], title: cut(x.title, 90), hook: cut(x.hook, 130), picture: cut(x.picture, 170), joke: cut(x.joke, 130), check: cut(x.check, 150) });
 const line = (x, i) => `${i + 1}. ${x.title} | ${x.hook} | ${x.picture} | ${x.joke}`;
 // Who gets which job first. The big model of Number 1 writes hooks and judges videos; the next one takes over when somebody is at the limit.
-const BEST = { hook: ['groq', 'openrouter', 'gptoss'], review: ['groq', 'openrouter', 'gptoss'], plan: ['openrouter', 'glm', 'gemma', 'gptoss'], facts: ['gptoss', 'gemma', 'qwen', 'llama'], caption: ['mistral', 'llama', 'gemma', 'glm'] };
+const BEST = { hook: ['groq', 'openrouter', 'gptoss'], review: ['groq', 'openrouter', 'gptoss'], plan: ['openrouter', 'glm', 'gemma', 'gptoss'], facts: ['gptoss', 'openrouter', 'gemma', 'qwen'], caption: ['mistral', 'openrouter', 'llama', 'gemma'] };
 const best = job => { const on = free(); return [...BEST[job].filter(k => on.includes(k)), ...on][0]; };
 const give = async (job, p) => {
   const on = free(), order = [...BEST[job].filter(k => on.includes(k)), ...on.filter(k => !BEST[job].includes(k))].slice(0, 3);
