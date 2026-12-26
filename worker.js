@@ -157,6 +157,16 @@ const SHAPE = '[{"title":"max 10 words","hook":"first line, max 15 words","pictu
 let box = { round: 0, avoid: '', ideas: [], log: '' };
 const tidy = (x, type) => ({ type: type.split(':')[0], title: cut(x.title, 90), hook: cut(x.hook, 130), picture: cut(x.picture, 170), joke: cut(x.joke, 130), check: cut(x.check, 150) });
 const line = (x, i) => `${i + 1}. ${x.title} | ${x.hook} | ${x.picture} | ${x.joke}`;
+// Who gets which job first. The big model of Number 1 writes hooks and judges videos; the next one takes over when somebody is at the limit.
+const BEST = { hook: ['groq', 'openrouter', 'gptoss'], review: ['groq', 'openrouter', 'gptoss'], plan: ['openrouter', 'glm', 'gemma', 'gptoss'], facts: ['gptoss', 'gemma', 'qwen', 'llama'], caption: ['mistral', 'llama', 'gemma', 'glm'] };
+const best = job => { const on = free(); return [...BEST[job].filter(k => on.includes(k)), ...on][0]; };
+const give = async (job, p) => {
+  const on = free(), order = [...BEST[job].filter(k => on.includes(k)), ...on.filter(k => !BEST[job].includes(k))].slice(0, 3);
+  for (const k of order) try { const v = parse(await doing(k, () => ASK[k](p, { long: true }))); if (v.length) return [k, v]; } catch { /* the next one tries */ }
+  throw new Error('limit reached');
+};
+const HOUR = () => (new Date().getUTCHours() + 3) % 24;   // Baghdad
+const APP = 'food search and plate scan with calories and protein; writing kg and reps for each set; rest timer; more than 700 exercises with the working muscle; body map with sets a week; steps and streak';
 const STOCK = 24;            // enough unread ideas: no job, so everybody keeps sleeping and saves the free limit
 const call = k => 'Number ' + team[k].n;
 const say = (from, to, text) => { box.chat = [...(box.chat || []), { from, to, text: cut(text, 160), at: Date.now() }].slice(-60); };
@@ -168,27 +178,60 @@ async function wake(type, n) {
   let pick = [turn(0), turn(1), turn(2)], word = '';
   if (on.includes(CAPTAIN) && on.length > 3) try {
     const list = on.map(k => `${team[k].n}: used ${team[k].used} of ${team[k].cap || BACK_CAP}, last idea score ${team[k].last || 'none yet'}`).join('\n');
-    const t = await doing(CAPTAIN, () => ASK[CAPTAIN](`You are Number 1, the friendly captain of a small team of AI helpers. Pick who works on this job: 6 short ideas for a gym video, type "${type.split(':')[0]}".\nHelpers:\n${list}\nPick three different numbers: a writer, a judge and an improver. Prefer the ones who used less, and good scores for the writer. Give everybody a turn.\nReply with JSON only: {"writer":3,"judge":5,"improver":2,"say":"one short funny start-the-job line, max 12 words. Nobody sleeps, everybody is awake"}`, { long: true }));
+    const t = await doing(CAPTAIN, () => ASK[CAPTAIN](`You are Number 1, the friendly captain of a small team of AI helpers. Pick who works on this job: 6 short ideas for a gym video, type "${type.split(':')[0]}".\nHelpers:\n${list}\nPick three different numbers: a writer, a judge and an improver. Prefer the ones who used less, and good scores for the writer. Give everybody a turn. You yourself always make the first lines stronger, so do not pick number 1 as writer or judge.\nReply with JSON only: {"writer":3,"judge":5,"improver":2,"say":"one short funny start-the-job line, max 12 words. Nobody sleeps, everybody is awake"}`, { long: true }));
     const v = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)), id = x => on.find(k => team[k].n === +x), p = [id(v.writer), id(v.judge), id(v.improver)];
     if (p.every(Boolean) && new Set(p).size === 3) { pick = p; word = cut(v.say, 90); }
   } catch { /* they take turns */ }
-  say(CAPTAIN, 'free', `I need ${[...new Set(pick)].map(call).join(', ')}! Job: ${type.split(':')[0]}. ${word}`);
+  say(CAPTAIN, 'free', `I need ${[...new Set(pick.slice(0, 2))].map(call).join(' and ')}! I make the first lines. Job: ${type.split(':')[0]}. ${word}`);
   return pick;
 }
+// prepares one idea for the paid team, so that Claude only has to check and finish it
+async function prepare(x) {
+  const about = line(x, 0) + '\nClaim to check: ' + x.check;
+  try {
+    const [k, [v]] = await give('plan', `${RULES}\nYou help the director and the editor. Plan this idea as one 50 second video, and write a first script in simple English with short spoken sentences.\n${about}\nThe video ends with one feature of the Mudareb app that fits. Choose only from: ${APP}.\nAdd no studies and no numbers. Reply with a JSON array holding one object: [{"plan":"5 steps in one line, like: 0-3 s hook ... | 3-8 s joke ... | 8-38 s ... | 38-42 s answer ... | 42-50 s app","script":"max 90 words","app":"the one feature"}]`);
+    if (v?.plan) { x.plan = cut(v.plan, 600); x.script = cut(v.script, 700); x.app = cut(v.app, 80); say(k, 'director', `I made a plan for "${x.title}", second by second.`); if (v.script) say(k, 'editor', 'I wrote a first script for you. Please check it and make it Kurdish.'); }
+  } catch { /* the idea is good without it */ }
+  try {
+    const [k, [v]] = await give('facts', `${RULES}\nYou help the scientist.\n${about}\nReply with a JSON array holding one object: [{"search":"3 to 6 English words to find research about the claim on PubMed","doubt":"what could be wrong in the claim, max 20 words"}]`);
+    if (v?.search) { x.search = cut(v.search, 90); x.doubt = cut(v.doubt, 160); say(k, 'science', `Please check: ${cut(x.check, 80)} Search: ${x.search}`); }
+  } catch { /* the idea is good without it */ }
+  try {
+    const [k, [v]] = await give('caption', `${RULES}\nYou help the person who posts the video.\n${about}\nReply with a JSON array holding one object: [{"caption":"one short funny line in simple English, without asking for anything","tags":"5 hashtags about the real topic, with spaces between them"}]`);
+    if (v?.caption) { x.caption = cut(v.caption, 160); x.tags = cut(Array.isArray(v.tags) ? v.tags.join(' ') : v.tags, 140); say(k, 'poster', `A caption idea for you: "${cut(v.caption, 110)}"`); }
+  } catch { /* the idea is good without it */ }
+  x.tried = true;
+}
+// the second half of the day: no new ideas, but help for the others
+async function helpOthers() {
+  const x = box.ideas.find(i => !i.given && !i.tried); if (!x || !free().length) { box.log = 'nothing to prepare'; return; }
+  await prepare(x); box.log = 'prepared ' + x.title;
+}
+// why is a video weak? Number 1 reads what the manager writes about it (never names or account numbers) and gives a lesson; the writers read the last lessons.
+async function review(text) {
+  const [k, [v]] = await give('review', `${RULES}\nYou help the manager. You cannot see the video; you only read this description. Say honestly why it is weak or strong, first of all the first 3 seconds. The numbers show what happened, not why, so say "probably".\n${cut(text, 5000)}\nReply with a JSON array holding one object: [{"why":"the 3 most probable reasons, max 60 words","fix":"3 exact changes, max 60 words","hooks":["better first line","another","another"],"lesson":"one rule for the next videos, max 18 words"}]`);
+  if (!v?.why) throw new Error('no usable answer');
+  if (v.lesson) box.learn = [cut(v.lesson, 140), ...(box.learn || [])].slice(0, 6);
+  say(k, 'manager', `I read about the video. Probably: ${cut(v.why, 120)}`); if (v.lesson) say(k, 'free', `New lesson for all: ${cut(v.lesson, 130)}`);
+  return `Why: ${cut(v.why, 600)}\nFix: ${cut(v.fix, 600)}\nBetter hooks: ${[].concat(v.hooks || []).slice(0, 4).map(h => cut(h, 130)).join(' | ')}\nLesson: ${cut(v.lesson, 140)}\n(${team[k].name})`;
+}
 async function hourly(now) {
+  if (!now && HOUR() >= 13) return helpOthers();
   if (!now && box.ideas.filter(x => !x.given).length >= STOCK) { if (box.log !== 'no job') say(CAPTAIN, 'free', `We have ${STOCK} good ideas waiting. No job now. Everybody stay awake and ready.`); box.log = 'no job'; return; }
   if (!free().length) { box.log = 'No helper is free now'; return; }
   const n = box.round++, type = TYPES[n % TYPES.length];
   let who = '';
   try {
     const crew = await wake(type, n);
+    // when one does not answer, the next free helper takes over
     const ask = async (step, p) => {
-      const on = free(); if (!on.length) throw new Error('limit reached');
-      const k = who = on.includes(crew[step]) ? crew[step] : on[(n + step) % on.length];
-      return [k, parse(await doing(k, () => ASK[k](p, { long: true, shift: n + step })))];
+      const on = free(), order = [...new Set([crew[step], ...on.slice((n + step) % (on.length || 1)), ...on])].filter(k => on.includes(k)).slice(0, 4);
+      if (!order.length) throw new Error('limit reached');
+      for (const k of order) { who = k; try { const v = parse(await doing(k, () => ASK[k](p, { long: true, shift: n + step }))); if (v.length) return [k, v]; } catch (e) { if (k === order.at(-1)) throw e; } }
+      throw new Error('my answer was not usable');
     };
     const old = [box.avoid, ...box.ideas.slice(0, 40).map(x => x.title)].filter(Boolean).join('; ').slice(0, 4000);
-    const [by, raw] = await ask(0, `${RULES}\nVideo type: ${type}\nAlready used, do not repeat: ${old || 'nothing'}\nEvery idea needs one useful point for people who train. Think about what gym people laugh about and argue about. Write 6 different ideas. Reply with a JSON array only: ${SHAPE}`);
+    const [by, raw] = await ask(0, `${RULES}\nVideo type: ${type}\nAlready used, do not repeat: ${old || 'nothing'}\n${box.learn?.length ? 'Lessons from our own videos: ' + box.learn.join(' ') + '\n' : ''}Every idea needs one useful point for people who train. Think about what gym people laugh about and argue about. Write 6 different ideas. Reply with a JSON array only: ${SHAPE}`);
     let L = raw.filter(x => x?.title).slice(0, 6).map(x => ({ ...tidy(x, type), by }));
     if (!L.length) throw new Error('my answer was not usable');
     const [judge, votes] = await ask(1, `${RULES}\nBe a strict judge. Score each idea 1 to 10: a strong first 3 seconds, funny, useful, easy to show in 3D, new, and true. Reply with a JSON array only: [{"n":1,"score":7}]\n${L.map(line).join('\n')}`);
@@ -198,27 +241,29 @@ async function hourly(now) {
     if (!L.length) throw new Error('I gave no scores this time');
     team[by].last = L[0].score;
     say(judge, by, `"${L[0].title}" is the best, ${L[0].score} of 10.${L.length > 2 ? ` "${L.at(-1).title}" gets only ${L.at(-1).score}.` : ''}`);
-    L = L.slice(0, 2);
+    L = L.slice(0, 2); crew[2] = best('hook');
     try {
       const [fixer, better] = await ask(2, `${RULES}\nMake these ${L.length} video ideas better: a stronger first line, a funnier and more visual joke, simple words. Keep each topic and its order. Add no new facts. Reply with a JSON array only: ${SHAPE}\n${L.map(line).join('\n')}`);
       if (better[0]?.title) say(fixer, by, `I made it stronger. New first line: "${cut(better[0].hook, 100)}"`);
       L = L.map((x, i) => better[i]?.title ? { ...x, ...tidy(better[i], type), check: x.check || cut(better[i].check, 150) } : x);
     } catch { say(who, 'free', 'I was too slow, so we keep the first version.'); }
-    box.ideas = [...L.map(x => ({ ...x, at: Date.now() })), ...box.ideas].sort((a, b) => (a.given ? 1 : 0) - (b.given ? 1 : 0) || b.score - a.score).slice(0, 60);
+    await prepare(L[0]);
+    for (const x of box.ideas) if (x.given) for (const f of ['plan', 'script', 'search', 'doubt', 'caption', 'tags']) delete x[f];   // keep the memory small
+    box.ideas = [...L.map(x => ({ ...x, at: Date.now() })), ...box.ideas].sort((a, b) => (a.given ? 1 : 0) - (b.given ? 1 : 0) || b.score - a.score).slice(0, 45);
     box.log = `${L.length} new, ${type.split(':')[0]}`;
-    say(CAPTAIN, 'free', `Good job. ${L.length} ideas saved for the manager. Everybody stand ready.`);
+    say(CAPTAIN, 'manager', `${box.ideas.filter(x => !x.given).length} ideas are ready for you. The newest best one is "${L[0].title}", ${L[0].score} of 10.`);
   } catch (e) { box.log = e.message; if (who) say(who, CAPTAIN, `Sorry, ${e.message}. Next time.`); }
 }
 // for the rooms page: who sleeps, who works, what they said. No model call.
 const news = async () => JSON.stringify({
   helpers: Object.entries(team).filter(([, h]) => h.key()).map(([k, h]) => { const up = awake(h); return { id: k, n: h.n, name: h.name, state: h.busy ? 'working' : up ? 'ready' : 'limit', until: up ? 0 : h.until, used: h.used, cap: h.cap || DAY_CAP }; }),
-  chat: (box.chat || []).slice(-40), ideas: box.ideas.filter(x => !x.given).slice(0, 10), waiting: box.ideas.filter(x => !x.given).length, round: box.round,
+  chat: (box.chat || []).slice(-40), ideas: box.ideas.filter(x => !x.given).slice(0, 10).map(({ type, title, hook, by, score, plan }) => ({ type, title, hook, by, score, ready: !!plan })), waiting: box.ideas.filter(x => !x.given).length, round: box.round,
 });
 async function savedIdeas({ count = 5, avoid = '' }) {
   if (avoid) box.avoid = String(avoid).slice(0, 3000);
   const L = box.ideas.filter(x => !x.given).slice(0, Math.max(1, Math.min(10, +count || 5)));
   for (const x of L) x.given = true;
-  return (L.map((x, i) => `${i + 1}. [${x.type}] ${x.title} (${x.score}, ${x.by}, Number ${team[x.by]?.n || '?'})\nHook: ${x.hook}\nPicture: ${x.picture}\nJoke: ${x.joke}\nCheck: ${x.check}`).join('\n\n') || 'Nothing saved yet. The team works every hour.') + `\n\n${box.ideas.filter(x => !x.given).length} more saved. Rounds: ${box.round}. Last round: ${box.log || 'none yet'}`;
+  return (L.map((x, i) => `${i + 1}. [${x.type}] ${x.title} (${x.score}, ${x.by}, Number ${team[x.by]?.n || '?'})\nHook: ${x.hook}\nPicture: ${x.picture}\nJoke: ${x.joke}\nCheck: ${x.check}${['plan', 'script', 'app', 'search', 'doubt', 'caption', 'tags'].filter(f => x[f]).map(f => `\n${f[0].toUpperCase() + f.slice(1)}: ${x[f]}`).join('')}`).join('\n\n') || 'Nothing saved yet. The team works every hour.') + `\n\n${box.ideas.filter(x => !x.given).length} more saved. Rounds: ${box.round}. Last round: ${box.log || 'none yet'}`;
 }
 const RO = { readOnlyHint: true, openWorldHint: true };
 const TOOLS = [
@@ -227,9 +272,10 @@ const TOOLS = [
   { name: 'start_job', annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }, description: 'Give the free team one job now instead of waiting for the next hour. They work in the background: read team_news after a minute or two.', inputSchema: { type: 'object', properties: {} } },
   { name: 'best_ideas', annotations: RO, description: 'Free helpers (Gemini, Groq and free OpenRouter models, Chinese ones first) write video ideas and judge each other. Returns only the best few. Send no private data. Claims still need checking.', inputSchema: { type: 'object', properties: { topic: { type: 'string', description: 'Topic or video type' }, avoid: { type: 'string', description: 'Titles from the library, the bag and today, so nothing is repeated' }, count: { type: 'integer', minimum: 1, maximum: 6 } } } },
   { name: 'ask_helper', annotations: RO, description: 'Give one awake free helper a small writing job: hooks, jokes, captions, hashtags or a first draft. Send no private data.', inputSchema: { type: 'object', properties: { job: { type: 'string' }, who: { type: 'string', enum: Object.keys(team), description: 'Leave out to take the first one that is awake' } }, required: ['job'] } },
+  { name: 'review_video', annotations: RO, description: 'Number 1 reads a description of a video (first 3 seconds, script, cuts, length, and in words how it did against our normal) and says why it is probably weak, what to change, better hooks and one lesson that the writers then use. Send no names and no account numbers.', inputSchema: { type: 'object', properties: { about: { type: 'string' } }, required: ['about'] } },
   { name: 'helpers_status', annotations: RO, description: 'Which free helpers are awake or asleep, and until when.', inputSchema: { type: 'object', properties: {} } },
 ];
-const RUN = { start_job: async () => 'Started', saved_ideas: savedIdeas, team_news: news, best_ideas: bestIdeas, ask_helper: askHelper, helpers_status: async () => status() };
+const RUN = { review_video: async a => review(a.about || ''),  start_job: async () => 'Started', saved_ideas: savedIdeas, team_news: news, best_ideas: bestIdeas, ask_helper: askHelper, helpers_status: async () => status() };
 async function rpc(m) {
   const ok = result => ({ jsonrpc: '2.0', id: m.id, result }), bad = (code, message) => ({ jsonrpc: '2.0', id: m.id ?? null, error: { code, message } });
   if (m?.id === undefined) return null;
@@ -255,6 +301,8 @@ export class Team extends DurableObject {
     // Claude can keep an old list of our tools for a while. These short jobs reach the newer ones through ask_helper.
     const other = { 'page:news': 'team_news', 'page:start': 'start_job', 'page:saved': 'saved_ideas' }[m?.params?.name === 'ask_helper' && m.params.arguments?.job];
     if (other) m.params = { name: other, arguments: {} };
+    const j = m?.params?.name === 'ask_helper' && String(m.params.arguments?.job || '');
+    if (j && /^review:/i.test(j)) m.params = { name: 'review_video', arguments: { about: j.slice(7) } };
     if (m?.method === 'tools/call' && m.params?.name === 'start_job') {
       const wait = (this.last || 0) + 90000 - Date.now(), text = this.on ? 'They are already working.' : wait > 0 ? 'They just finished. Try again in a minute.' : 'Number 1 is waking the team up.';
       if (!this.on && wait <= 0) this.ctx.waitUntil(this.job(true));
@@ -265,7 +313,7 @@ export class Team extends DurableObject {
     return r;
   }
   async job(now) { if (this.on) return; this.on = true; try { await hourly(now); } finally { this.on = false; this.last = Date.now(); await this.save(); } }
-  async hour() { for (let i = 0; i < 2; i++) await this.job(); }
+  async hour() { await this.job(); }
   save() { return this.ctx.storage.put({ box, team: Object.fromEntries(Object.entries(team).map(([k, h]) => [k, { until: h.until, why: h.why, used: h.used, day: h.day, last: h.last || 0 }])) }); }
 }
 export default {
