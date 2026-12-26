@@ -84,6 +84,12 @@ const plain = (k, url, model, extra = {}) => async (prompt, o = {}) => {
   const j = await post(team[k], url + '/chat/completions', { authorization: 'Bearer ' + team[k].key() }, { model, messages: [{ role: 'user', content: prompt }], temperature: 1, ...extra }, o.long);
   return j.choices?.[0]?.message?.content || '';
 };
+// Z.ai: only its two free models are named, so this cannot spend money. When one is overloaded, the other one answers.
+const askZai = async (prompt, o = {}) => {
+  const x = { max_tokens: 3000, thinking: { type: 'disabled' } }, B = 'https://api.z.ai/api/paas/v4';
+  try { return await plain('zai', B, 'glm-4.7-flash', x)(prompt, o); }
+  catch (e) { if (!/429|5\d\d/.test(e.message)) throw e; team.zai.until = 0; return plain('zai', B, 'glm-4.5-flash', x)(prompt, o); }
+};
 const QUICK = { chat_template_kwargs: { enable_thinking: false } };
 const own = (k, model, extra = {}) => async (prompt, o = {}) => {
   const h = team[k]; h.used++;
@@ -112,7 +118,7 @@ const RULES = `You help Mudareb, a Kurdish gym app, make 45 to 65 second funny 3
 Rules: no insults about bodies, people, religion or cities. No steroids, medicines, crash diets or water cutting. Never invent a study or a number. Never ask viewers to comment or share. Dangerous lifting is never shown as correct.`;
 const ASK = { gemini: askGemini, openrouter: askOpenRouter, groq: plain('groq', GQ, E.GROQ_MODEL || 'openai/gpt-oss-120b'),
   mistral: own('mistral', '@cf/mistralai/mistral-small-3.1-24b-instruct'),   // Cloudflare's copy: Mistral's own API is no longer free
-  zai: plain('zai', 'https://api.z.ai/api/paas/v4', 'glm-4.7-flash', { max_tokens: 3000, thinking: { type: 'disabled' } }),   // only the free model is named, so this cannot spend money
+  zai: askZai,
   qwenfast: plain('qwenfast', GQ, 'qwen/qwen3.8-27b', { max_tokens: 2500, reasoning_effort: 'none' }),   // same key as Number 1, another free model
   cerebras: plain('cerebras', E.CEREBRAS_URL || 'https://api.cerebras.ai/v1', E.CEREBRAS_MODEL || 'gpt-oss-120b'),
   gemma: own('gemma', '@cf/google/gemma-4-26b-a4b-it', QUICK), glm: own('glm', '@cf/zai-org/glm-4.7-flash', QUICK), gptoss: own('gptoss', '@cf/openai/gpt-oss-20b', { reasoning_effort: 'low' }),
