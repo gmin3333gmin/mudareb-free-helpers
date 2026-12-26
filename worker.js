@@ -11,18 +11,19 @@ const CHINESE = ['qwen/', 'deepseek/', 'z-ai/', 'moonshotai/', 'tencent/', 'mini
 const DAY_CAP = +(E.DAY_CAP || 48);          // calls a day for each helper, below the free limits
 // The numbers show that they are the free ones. Number 1 does his own job and also wakes the others.
 // Those with E.AI are Cloudflare's own free models: no key, 10,000 neurons a day together, then they only stop.
+const clean = k => String(k || '').replace(/[^\x21-\x7e]/g, '');   // a copied key can carry a space or a new line
 const team = {
-  groq: { n: 1, name: 'Number 1 (Groq)', key: () => E.GROQ_API_KEY, until: 0, why: '', used: 0, day: '' },
-  openrouter: { n: 2, name: 'Number 2 (OpenRouter)', key: () => E.OPENROUTER_API_KEY, until: 0, why: '', used: 0, day: '' },
+  groq: { n: 1, name: 'Number 1 (Groq)', key: () => clean(E.GROQ_API_KEY), until: 0, why: '', used: 0, day: '' },
+  openrouter: { n: 2, name: 'Number 2 (OpenRouter)', key: () => clean(E.OPENROUTER_API_KEY), until: 0, why: '', used: 0, day: '' },
   gemma: { n: 3, name: 'Number 3 (Gemma)', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
   glm: { n: 4, name: 'Number 4 (GLM)', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
   gptoss: { n: 5, name: 'Number 5 (GPT-OSS)', key: () => E.AI, cap: 14, until: 0, why: '', used: 0, day: '' },
   llama: { n: 6, name: 'Number 6 (Llama)', key: () => E.AI, cap: 12, until: 0, why: '', used: 0, day: '' },
   qwen: { n: 7, name: 'Number 7 (Qwen)', key: () => E.AI, cap: 5, until: 0, why: '', used: 0, day: '' },
   mistral: { n: 8, name: 'Number 8 (Mistral)', key: () => E.AI, cap: 8, until: 0, why: '', used: 0, day: '' },
-  sambanova: { n: 9, name: 'Number 9 (SambaNova)', key: () => E.SAMBANOVA_API_KEY, cap: 16, until: 0, why: '', used: 0, day: '' },
-  gemini: { n: 10, name: 'Number 10 (Gemini)', key: () => E.GEMINI_API_KEY, until: 0, why: '', used: 0, day: '' },
-  cerebras: { n: 11, name: 'Number 11 (Cerebras)', key: () => E.CEREBRAS_API_KEY, until: 0, why: '', used: 0, day: '' },
+  sambanova: { n: 9, name: 'Number 9 (SambaNova)', key: () => clean(E.SAMBANOVA_API_KEY), cap: 16, until: 0, why: '', used: 0, day: '' },
+  gemini: { n: 10, name: 'Number 10 (Gemini)', key: () => clean(E.GEMINI_API_KEY), until: 0, why: '', used: 0, day: '' },
+  cerebras: { n: 11, name: 'Number 11 (Cerebras)', key: () => clean(E.CEREBRAS_API_KEY), until: 0, why: '', used: 0, day: '' },
 };
 const CAPTAIN = 'groq';
 const today = () => new Date().toISOString().slice(0, 10);
@@ -39,7 +40,7 @@ async function post(h, url, headers, body, long) {
   h.used++;
   let r;
   try { r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(long ? 170000 : 55000) }); }
-  catch { throw new Error(h.name + ' did not answer'); }
+  catch (e) { throw new Error(h.name + ' did not answer (' + (/timeout|abort/i.test(e?.name) ? 'too slow' : /header/i.test(e?.message) ? 'the key has a wrong character' : 'no connection') + ')'); }
   if (r.ok) try { return await r.json(); } catch { throw new Error(h.name + ' was too slow'); }
   const text = await r.text().catch(() => '');
   if (r.status === 429) {
@@ -47,7 +48,7 @@ async function post(h, url, headers, body, long) {
     const daily = /per.?day|daily/i.test(text), wait = Math.min(3600, +r.headers.get('retry-after') || +(text.match(/retry in ([\d.]+)s/i)?.[1]) || 60);
     sleep(h, daily ? nextDay() : Date.now() + wait * 1000, daily ? 'daily limit' : 'short limit');
   } else if ([401, 402, 403].includes(r.status)) sleep(h, Date.now() + 36e5, 'the key was refused');
-  throw new Error(`${h.name} answered ${r.status}`);
+  throw new Error(`${h.name} answered ${r.status}${/model/i.test(text) && r.status < 429 ? ' (model name)' : ''}`);
 }
 async function askGemini(prompt, o = {}) {
   const j = await post(team.gemini, `${GEM}/models/${E.GEMINI_MODEL || 'gemini-flash-latest'}:generateContent`, { 'x-goog-api-key': E.GEMINI_API_KEY },
@@ -160,7 +161,7 @@ let box = { round: 0, avoid: '', ideas: [], log: '' };
 const tidy = (x, type) => ({ type: type.split(':')[0], title: cut(x.title, 90), hook: cut(x.hook, 130), picture: cut(x.picture, 170), joke: cut(x.joke, 130), check: cut(x.check, 150) });
 const line = (x, i) => `${i + 1}. ${x.title} | ${x.hook} | ${x.picture} | ${x.joke}`;
 // Who gets which job first. The big model of Number 1 writes hooks and judges videos; the next one takes over when somebody is at the limit.
-const BEST = { hook: ['groq', 'openrouter', 'gptoss'], review: ['groq', 'openrouter', 'gptoss'], plan: ['openrouter', 'groq', 'gemma', 'glm'], facts: ['gptoss', 'openrouter', 'gemma', 'qwen'], caption: ['mistral', 'openrouter', 'llama', 'gemma'] };
+const BEST = { hook: ['groq', 'openrouter', 'gptoss'], review: ['groq', 'openrouter', 'gptoss'], plan: ['sambanova', 'openrouter', 'groq', 'gemma', 'glm'], facts: ['gptoss', 'openrouter', 'gemma', 'qwen'], caption: ['mistral', 'openrouter', 'llama', 'gemma'] };
 const best = job => { const on = free(); return [...BEST[job].filter(k => on.includes(k)), ...on][0]; };
 const give = async (job, p) => {
   const on = free(), order = [...BEST[job].filter(k => on.includes(k)), ...on.filter(k => !BEST[job].includes(k))].slice(0, 3);
@@ -308,7 +309,7 @@ async function savedIdeas({ count = 5, avoid = '' }) {
 // only make_voice does, for a finished script that the manager approved. The same text is never paid twice.
 const VOICES = { main: 'ZknUl7FEyjJuJPcNn4HF', second: 'ecgHeHsfy6ixsIKFfCkt', third: 'brYbJdvmrCtNBI75CYf6' }, VOICE_DAY = 6;
 async function makeVoice({ text = '', who = 'main' }, store) {
-  text = String(text).trim(); const id = VOICES[who], key = E.ELEVENLABS_API_KEY;
+  text = String(text).trim(); const id = VOICES[who], key = clean(E.ELEVENLABS_API_KEY);
   if (!key) return 'No voice key yet: ELEVENLABS_API_KEY is missing in Cloudflare.';
   if (!id) return 'who must be main, second or third';
   if (text.length < 2 || text.length > 1300) return 'The script must have 2 to 1300 letters.';
@@ -325,6 +326,16 @@ async function makeVoice({ text = '', who = 'main' }, store) {
   if (out.length < 1.9e6) { await store.put(name, out); const all = [...(await store.list({ prefix: 'voice:' })).keys()]; for (const k of all.filter(k => k !== name).slice(0, Math.max(0, all.length - 8))) await store.delete(k); }
   say('voice', 'editor', `The voice is ready: ${text.length} letters, ${words.length} words with their times.`);
   return out;
+}
+async function checkAll(store) {
+  const L = await Promise.all(Object.keys(team).filter(k => team[k].key()).map(async k => {
+    const h = team[k], t = Date.now(); if (!awake(h)) return `${h.name}: resting, ${h.why}`;
+    try { const a = await doing(k, () => ASK[k]('Say only this word: READY')); return `${h.name}: ${/ready/i.test(a) ? 'WORKS' : 'answers, but strangely'} (${((Date.now() - t) / 1000).toFixed(1)} s)`; }
+    catch (e) { return `${h.name}: DOES NOT WORK. ${cut(e.message, 120)}`; }
+  }));
+  // always the same short sentence, so it is paid only once
+  let v = await makeVoice({ text: 'سڵاو، من مودەڕیبم.' }, store); try { const j = JSON.parse(v); v = `WORKS, ${j.words.length} words with times, sound ${Math.round(j.mp3_base64.length * .75 / 1024)} KB`; } catch { v = 'DOES NOT WORK. ' + v; }
+  return [...L, 'ElevenLabs voice: ' + v].join('\n');
 }
 const RO = { readOnlyHint: true, openWorldHint: true };
 const TOOLS = [
@@ -369,6 +380,7 @@ export class Team extends DurableObject {
       if (box.room.some(open)) this.ctx.waitUntil(this.help());
       return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } };
     }
+    if (j === 'page:check') { const text = await checkAll(this.ctx.storage); await this.save(); return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } }; }
     if (j && /^review:/i.test(j)) m.params = { name: 'review_video', arguments: { about: j.slice(7) } };
     if (m?.method === 'tools/call' && m.params?.name === 'start_job') {
       const wait = (this.last || 0) + 90000 - Date.now(), text = this.on ? 'They are already working.' : wait > 0 ? 'They just finished. Try again in a minute.' : 'Number 1 is waking the team up.';
