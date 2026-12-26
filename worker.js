@@ -21,8 +21,9 @@ const team = {
   llama: { n: 6, name: 'Number 6 (Llama)', key: () => E.AI, cap: 12, until: 0, why: '', used: 0, day: '' },
   qwen: { n: 7, name: 'Number 7 (Qwen)', key: () => E.AI, cap: 5, until: 0, why: '', used: 0, day: '' },
   mistral: { n: 8, name: 'Number 8 (Mistral)', key: () => E.AI, cap: 8, until: 0, why: '', used: 0, day: '' },
-  gemini: { n: 9, name: 'Number 9 (Gemini)', key: () => clean(E.GEMINI_API_KEY), until: 0, why: '', used: 0, day: '' },
-  cerebras: { n: 10, name: 'Number 10 (Cerebras)', key: () => clean(E.CEREBRAS_API_KEY), until: 0, why: '', used: 0, day: '' },
+  qwenfast: { n: 9, name: 'Number 9 (Qwen on Groq)', key: () => clean(E.GROQ_API_KEY), cap: 45, until: 0, why: '', used: 0, day: '' },
+  gemini: { n: 10, name: 'Number 10 (Gemini)', key: () => clean(E.GEMINI_API_KEY), until: 0, why: '', used: 0, day: '' },
+  cerebras: { n: 11, name: 'Number 11 (Cerebras)', key: () => clean(E.CEREBRAS_API_KEY), until: 0, why: '', used: 0, day: '' },
 };
 const CAPTAIN = 'groq';
 const today = () => new Date().toISOString().slice(0, 10);
@@ -109,6 +110,7 @@ const RULES = `You help Mudareb, a Kurdish gym app, make 45 to 65 second funny 3
 Rules: no insults about bodies, people, religion or cities. No steroids, medicines, crash diets or water cutting. Never invent a study or a number. Never ask viewers to comment or share. Dangerous lifting is never shown as correct.`;
 const ASK = { gemini: askGemini, openrouter: askOpenRouter, groq: plain('groq', GQ, E.GROQ_MODEL || 'openai/gpt-oss-120b'),
   mistral: own('mistral', '@cf/mistralai/mistral-small-3.1-24b-instruct'),   // Cloudflare's copy: Mistral's own API is no longer free
+  qwenfast: plain('qwenfast', GQ, 'qwen/qwen3.8-27b'),   // same key as Number 1, another free model
   cerebras: plain('cerebras', E.CEREBRAS_URL || 'https://api.cerebras.ai/v1', E.CEREBRAS_MODEL || 'gpt-oss-120b'),
   gemma: own('gemma', '@cf/google/gemma-4-26b-a4b-it', QUICK), glm: own('glm', '@cf/zai-org/glm-4.7-flash', QUICK), gptoss: own('gptoss', '@cf/openai/gpt-oss-20b', { reasoning_effort: 'low' }),
   llama: own('llama', '@cf/meta/llama-4-scout-17b-16e-instruct'), qwen: own('qwen', '@cf/qwen/qwen3.8-27b', QUICK) };
@@ -159,7 +161,7 @@ let box = { round: 0, avoid: '', ideas: [], log: '' };
 const tidy = (x, type) => ({ type: type.split(':')[0], title: cut(x.title, 90), hook: cut(x.hook, 130), picture: cut(x.picture, 170), joke: cut(x.joke, 130), check: cut(x.check, 150) });
 const line = (x, i) => `${i + 1}. ${x.title} | ${x.hook} | ${x.picture} | ${x.joke}`;
 // Who gets which job first. The big model of Number 1 writes hooks and judges videos; the next one takes over when somebody is at the limit.
-const BEST = { hook: ['groq', 'openrouter', 'gptoss'], review: ['groq', 'openrouter', 'gptoss'], plan: ['openrouter', 'groq', 'gemma', 'glm'], facts: ['gptoss', 'openrouter', 'gemma', 'qwen'], caption: ['mistral', 'openrouter', 'llama', 'gemma'] };
+const BEST = { hook: ['groq', 'openrouter', 'gptoss'], review: ['groq', 'openrouter', 'gptoss'], plan: ['qwenfast', 'openrouter', 'groq', 'gemma', 'glm'], facts: ['gptoss', 'qwenfast', 'openrouter', 'gemma', 'qwen'], caption: ['mistral', 'openrouter', 'llama', 'gemma'] };
 const best = job => { const on = free(); return [...BEST[job].filter(k => on.includes(k)), ...on][0]; };
 const give = async (job, p) => {
   const on = free(), order = [...BEST[job].filter(k => on.includes(k)), ...on.filter(k => !BEST[job].includes(k))].slice(0, 3);
