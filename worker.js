@@ -22,8 +22,9 @@ const team = {
   qwen: { n: 7, name: 'Number 7 (Qwen)', key: () => E.AI, cap: 5, until: 0, why: '', used: 0, day: '' },
   mistral: { n: 8, name: 'Number 8 (Mistral)', key: () => E.AI, cap: 8, until: 0, why: '', used: 0, day: '' },
   qwenfast: { n: 9, name: 'Number 9 (Qwen on Groq)', key: () => clean(E.GROQ_API_KEY), cap: 45, until: 0, why: '', used: 0, day: '' },
-  gemini: { n: 10, name: 'Number 10 (Gemini)', key: () => clean(E.GEMINI_API_KEY), until: 0, why: '', used: 0, day: '' },
-  cerebras: { n: 11, name: 'Number 11 (Cerebras)', key: () => clean(E.CEREBRAS_API_KEY), until: 0, why: '', used: 0, day: '' },
+  zai: { n: 10, name: 'Number 10 (Z.ai)', key: () => clean(E.ZAI_API_KEY), cap: 45, until: 0, why: '', used: 0, day: '' },
+  gemini: { n: 11, name: 'Number 11 (Gemini)', key: () => clean(E.GEMINI_API_KEY), until: 0, why: '', used: 0, day: '' },
+  cerebras: { n: 12, name: 'Number 12 (Cerebras)', key: () => clean(E.CEREBRAS_API_KEY), until: 0, why: '', used: 0, day: '' },
 };
 const CAPTAIN = 'groq';
 const today = () => new Date().toISOString().slice(0, 10);
@@ -110,6 +111,7 @@ const RULES = `You help Mudareb, a Kurdish gym app, make 45 to 65 second funny 3
 Rules: no insults about bodies, people, religion or cities. No steroids, medicines, crash diets or water cutting. Never invent a study or a number. Never ask viewers to comment or share. Dangerous lifting is never shown as correct.`;
 const ASK = { gemini: askGemini, openrouter: askOpenRouter, groq: plain('groq', GQ, E.GROQ_MODEL || 'openai/gpt-oss-120b'),
   mistral: own('mistral', '@cf/mistralai/mistral-small-3.1-24b-instruct'),   // Cloudflare's copy: Mistral's own API is no longer free
+  zai: plain('zai', 'https://api.z.ai/api/paas/v4', 'glm-4.7-flash'),   // only the free model is named, so this cannot spend money
   qwenfast: plain('qwenfast', GQ, 'qwen/qwen3.8-27b'),   // same key as Number 1, another free model
   cerebras: plain('cerebras', E.CEREBRAS_URL || 'https://api.cerebras.ai/v1', E.CEREBRAS_MODEL || 'gpt-oss-120b'),
   gemma: own('gemma', '@cf/google/gemma-4-26b-a4b-it', QUICK), glm: own('glm', '@cf/zai-org/glm-4.7-flash', QUICK), gptoss: own('gptoss', '@cf/openai/gpt-oss-20b', { reasoning_effort: 'low' }),
@@ -403,7 +405,8 @@ async function checkAll(store) {
   }));
   // always the same short sentence, so it is paid only once
   let v = await makeVoice({ text: 'سڵاو، من مودەڕیبم.' }, store); try { const j = JSON.parse(v); v = `WORKS, ${j.words.length} words with times, sound ${Math.round(j.mp3_base64.length * .75 / 1024)} KB`; } catch { v = 'DOES NOT WORK. ' + v; }
-  return [...L, 'ElevenLabs voice: ' + v].join('\n');
+  // names only, never a value: helps to see whether a new key arrived
+  return [...L, 'ElevenLabs voice: ' + v, 'Keys in Cloudflare: ' + Object.keys(E).filter(k => typeof E[k] === 'string' && /KEY|TOKEN/i.test(k)).map(k => cut(k, 40)).join(', ')].join('\n');
 }
 const RO = { readOnlyHint: true, openWorldHint: true };
 const TOOLS = [
@@ -451,12 +454,6 @@ export class Team extends DurableObject {
     }
     if (j === 'voice:list' || j && j.startsWith('voice:get ')) return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: j === 'voice:list' ? voiceList() : await getVoice(j.slice(10).trim(), this.ctx.storage) }] } };
     if (j === 'page:find') { const wait = (this.looked || 0) + 6e5 - Date.now(); let text = 'He looked a few minutes ago.'; if (wait <= 0) { this.looked = Date.now(); text = await finder().catch(e => cut(e.message, 100)); await this.save(); } return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } }; }
-    if (j === 'page:samba') {
-      const H = { authorization: 'Bearer ' + clean(E.SAMBANOVA_API_KEY), 'content-type': 'application/json' }, B = 'https://api.sambanova.ai/v1'; let out = '';
-      try { const ids = ((await (await fetch(B + '/models', { headers: H, signal: AbortSignal.timeout(20000) })).json()).data || []).map(x => x.id).filter(x => !/embed|whisper|e5|audio/i.test(x)).slice(0, 12);
-        out = (await Promise.all(ids.map(async model => { try { const q = await fetch(B + '/chat/completions', { method: 'POST', headers: H, body: JSON.stringify({ model, max_tokens: 200, messages: [{ role: 'user', content: 'Say only: READY' }] }), signal: AbortSignal.timeout(40000) }); return `${model}: ${q.status} ${cut(await q.text(), 160)}`; } catch { return model + ': no answer'; } }))).join('\n') || 'no models listed'; } catch (e) { out = 'no list: ' + cut(e.message, 80); }
-      return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: out }] } };
-    }
     if (j === 'page:check') { const text = await checkAll(this.ctx.storage); await this.save(); return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } }; }
     if (j && /^review:/i.test(j)) m.params = { name: 'review_video', arguments: { about: j.slice(7) } };
     if (m?.method === 'tools/call' && m.params?.name === 'start_job') {
