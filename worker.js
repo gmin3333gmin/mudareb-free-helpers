@@ -160,7 +160,7 @@ let box = { round: 0, avoid: '', ideas: [], log: '' };
 const tidy = (x, type) => ({ type: type.split(':')[0], title: cut(x.title, 90), hook: cut(x.hook, 130), picture: cut(x.picture, 170), joke: cut(x.joke, 130), check: cut(x.check, 150) });
 const line = (x, i) => `${i + 1}. ${x.title} | ${x.hook} | ${x.picture} | ${x.joke}`;
 // Who gets which job first. The big model of Number 1 writes hooks and judges videos; the next one takes over when somebody is at the limit.
-const BEST = { hook: ['groq', 'openrouter', 'gptoss'], review: ['groq', 'openrouter', 'gptoss'], plan: ['openrouter', 'glm', 'gemma', 'gptoss'], facts: ['gptoss', 'openrouter', 'gemma', 'qwen'], caption: ['mistral', 'openrouter', 'llama', 'gemma'] };
+const BEST = { hook: ['groq', 'openrouter', 'gptoss'], review: ['groq', 'openrouter', 'gptoss'], plan: ['openrouter', 'groq', 'gemma', 'glm'], facts: ['gptoss', 'openrouter', 'gemma', 'qwen'], caption: ['mistral', 'openrouter', 'llama', 'gemma'] };
 const best = job => { const on = free(); return [...BEST[job].filter(k => on.includes(k)), ...on][0]; };
 const give = async (job, p) => {
   const on = free(), order = [...BEST[job].filter(k => on.includes(k)), ...on.filter(k => !BEST[job].includes(k))].slice(0, 3);
@@ -173,7 +173,12 @@ const STOCK = 24;            // enough unread ideas: no job, so everybody keeps 
 const call = k => 'Number ' + team[k].n;
 const say = (from, to, text) => { box.chat = [...(box.chat || []), { from, to, text: cut(text, 160), at: Date.now() }].slice(-60); };
 const free = () => Object.keys(team).filter(k => awake(team[k]) && team[k].used < (team[k].cap || BACK_CAP));
-const doing = async (k, f) => { team[k].busy = true; try { return await f(); } finally { team[k].busy = false; } };
+// a slow helper loses his turn after 45 seconds and rests ten minutes, so the others do not wait
+const doing = async (k, f) => {
+  let t; team[k].busy = true;
+  try { return await Promise.race([f(), new Promise((_, no) => { t = setTimeout(() => { sleep(team[k], Math.max(team[k].until, Date.now() + 6e5), 'too slow'); no(new Error('I was too slow')); }, 45000); })]); }
+  finally { clearTimeout(t); team[k].busy = false; }
+};
 // Number 1 looks who is fresh and picks the three for this job. If he sleeps or answers badly, they take turns.
 async function wake(type, n) {
   const on = free(), turn = i => on[(n + i) % on.length];
@@ -188,8 +193,15 @@ async function wake(type, n) {
   return pick;
 }
 // real studies from PubMed (free, no key). Only what PubMed returns is kept, so a helper cannot invent a study.
+async function studies(words) {
+  try { const L = await pubmed(words); if (L.length) return L; } catch (e) { box.study = 'PubMed: ' + cut(e.message, 100); }
+  // the same studies from Europe PMC, also free
+  const q = await fetch('https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=core&pageSize=4&query=' + encodeURIComponent(words + ' AND SRC:MED'), { signal: AbortSignal.timeout(20000) });
+  if (!q.ok) { box.study += ' Europe PMC: ' + q.status; return []; }
+  return ((await q.json()).resultList?.result || []).filter(x => /^\d+$/.test(x.pmid) && x.title).map(x => ({ id: x.pmid, title: cut(x.title, 160), where: cut(`${x.journalInfo?.journal?.isoabbreviation || ''} ${x.pubYear || ''}`, 60), abs: cut(String(x.abstractText || '').replace(/<[^>]+>/g, ' '), 1800) }));
+}
 async function pubmed(words) {
-  const base = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/', get = u => fetch(base + u, { signal: AbortSignal.timeout(15000), headers: { 'user-agent': 'mudareb-free-helpers' } });
+  const base = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/', get = async u => { const a = await fetch(base + u, { signal: AbortSignal.timeout(15000), headers: { 'user-agent': 'mudareb-free-helpers' } }); if (!a.ok) throw new Error('answer ' + a.status); return a; };
   const ids = (await (await get('esearch.fcgi?db=pubmed&retmode=json&retmax=4&sort=relevance&term=' + encodeURIComponent(words))).json()).esearchresult?.idlist?.filter(x => /^\d+$/.test(x)) || [];
   if (!ids.length) return [];
   const [sum, text] = await Promise.all([get('esummary.fcgi?db=pubmed&retmode=json&id=' + ids).then(x => x.json()), get('efetch.fcgi?db=pubmed&rettype=abstract&retmode=xml&id=' + ids).then(x => x.text())]);
@@ -207,7 +219,7 @@ async function prepare(x) {
     const [k, [v]] = await give('facts', `${RULES}\nYou help the scientist.\n${about}\nReply with a JSON array holding one object: [{"claim":"the one claim to check, max 20 words","search":"3 to 5 English words that find research about it on PubMed","doubt":"what could be wrong in the claim, max 20 words"}]`);
     if (!v?.search) return;
     x.check = x.check || cut(v.claim, 150); x.search = cut(v.search, 90); x.doubt = cut(v.doubt, 160);
-    const found = await pubmed(x.search).catch(() => []);
+    const found = await studies(x.search).catch(e => { box.study = cut(e.message, 100); return []; });
     if (!found.length) return say(k, 'science', `Please check: ${cut(x.check || x.title, 80)}. Search: ${x.search}`);
     let notes = [];
     try { notes = (await give('facts', `Read these study summaries. Claim: ${x.check}\n${found.map(f => `PMID ${f.id}: ${f.title}\n${f.abs || 'no summary'}`).join('\n\n')}\nFor each study that is really about the claim, say in simple words what it found. Use only what is written there. Leave out the others. Reply with a JSON array only: [{"pmid":"123","finding":"max 30 words","fits":"supports, against or unclear"}]`))[1]; } catch { /* the titles are still useful */ }
@@ -284,7 +296,7 @@ async function hourly(now) {
 const news = async () => JSON.stringify({
   helpers: Object.entries(team).filter(([, h]) => h.key()).map(([k, h]) => { const up = awake(h); return { id: k, n: h.n, name: h.name, state: h.busy ? 'working' : up ? 'ready' : 'limit', until: up ? 0 : h.until, used: h.used, cap: h.cap || DAY_CAP }; }),
   chat: (box.chat || []).slice(-40), ideas: box.ideas.filter(x => !x.given).slice(0, 10).map(({ type, title, hook, by, score, plan }) => ({ type, title, hook, by, score, ready: !!plan })),
-  room: (box.room || []).map(x => x.id), packs: (box.room || []).filter(x => done(x) || x.tried > 2 && x.plan).slice(0, 12).map(x => ({ id: x.id, ...Object.fromEntries(PARTS.filter(f => x[f]?.length).map(f => [f, x[f]])) })), waiting: box.ideas.filter(x => !x.given).length, round: box.round,
+  room: (box.room || []).map(x => x.id), packs: (box.room || []).filter(x => done(x) || x.tried > 2 && x.plan).slice(0, 12).map(x => ({ id: x.id, ...Object.fromEntries(PARTS.filter(f => x[f]?.length).map(f => [f, x[f]])) })), waiting: box.ideas.filter(x => !x.given).length, round: box.round, study: box.study || '', log: box.log,
 });
 async function savedIdeas({ count = 5, avoid = '' }) {
   if (avoid) box.avoid = String(avoid).slice(0, 3000);
