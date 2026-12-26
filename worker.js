@@ -44,6 +44,7 @@ async function post(h, url, headers, body, long) {
   catch (e) { throw new Error(h.name + ' did not answer (' + (/timeout|abort/i.test(e?.name) ? 'too slow' : /header/i.test(e?.message) ? 'the key has a wrong character' : 'no connection') + ')'); }
   if (r.ok) try { return await r.json(); } catch { throw new Error(h.name + ' was too slow'); }
   const text = await r.text().catch(() => '');
+  h.note = String(text).replace(/org_\w+|[\w-]{24,}/g, '…').replace(/\s+/g, ' ').slice(0, 260);
   if (r.status === 429) {
     // a daily limit sleeps until tomorrow, a minute limit sleeps for as long as the service says
     const daily = /per.?day|daily/i.test(text), wait = Math.min(3600, +r.headers.get('retry-after') || +(text.match(/retry in ([\d.]+)s/i)?.[1]) || 60);
@@ -399,9 +400,9 @@ async function speak(store, save) {
 }
 async function checkAll(store) {
   const L = await Promise.all(Object.keys(team).filter(k => team[k].key()).map(async k => {
-    const h = team[k], t = Date.now(); if (!awake(h)) return `${h.name}: resting, ${h.why}`;
+    const h = team[k], t = Date.now(); h.note = ''; if (['too slow', 'short limit'].includes(h.why)) h.until = 0; if (!awake(h)) return `${h.name}: resting, ${h.why}`;
     try { const a = await doing(k, () => ASK[k]('Say only this word: READY')); return `${h.name}: ${/ready/i.test(a) ? 'WORKS' : 'answers, but strangely'} (${((Date.now() - t) / 1000).toFixed(1)} s)`; }
-    catch (e) { return `${h.name}: DOES NOT WORK. ${cut(e.message, 120)}`; }
+    catch (e) { return `${h.name}: DOES NOT WORK. ${cut(e.message, 120)} ${h.note || ''}`; }
   }));
   // always the same short sentence, so it is paid only once
   let v = await makeVoice({ text: 'سڵاو، من مودەڕیبم.' }, store); try { const j = JSON.parse(v); v = `WORKS, ${j.words.length} words with times, sound ${Math.round(j.mp3_base64.length * .75 / 1024)} KB`; } catch { v = 'DOES NOT WORK. ' + v; }
